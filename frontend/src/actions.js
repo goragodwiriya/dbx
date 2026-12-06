@@ -1,0 +1,312 @@
+// Everything the menus, tree and toolbar can do, in one place.
+import { h } from './util.js';
+import { call } from './api.js';
+import { toast, fail, confirmBox, promptBox, modal, reviewPlan, select, chk } from './ui.js';
+import { state, conn, live, connect, disconnect, loadConnections, qualified } from './state.js';
+import { openTab, closeConnTabs, allTabs, closeTab } from './tabs.js';
+import * as tree from './tree.js';
+import { dataView } from './views/data.js';
+import { queryView } from './views/query.js';
+import { designView } from './views/design.js';
+import { ddlView } from './views/ddl.js';
+import { connectionDialog } from './dialogs/connection.js';
+import { exportDialog, dumpDialog, importDialog } from './dialogs/transfer.js';
+
+const ref = (o) => (o.schema && o.schema !== 'public' ? o.schema + '.' : '') + o.name;
+
+// ---- connections ----
+
+export async function newConnection() {
+  const saved = await connectionDialog(null);
+  if (saved) afterSave(saved);
+}
+
+export async function editConnection(id) {
+  const c = conn(id);
+  if (!c) return;
+  const saved = await connectionDialog(c);
+  if (saved) afterSave(saved, true);
+}
+
+async function afterSave(r, edited) {
+  if (edited) {
+    tree.forgetConn(r.conn.id);
+    state.live.delete(r.conn.id);
+  }
+  await loadConnections();
+  if (r.connect) tree.expandConn(r.conn.id);
+}
+
+export async function duplicateConnection(id) {
+  try {
+    await call('DuplicateConnection', id);
+    await loadConnections();
+    toast('ทำสำเนาแล้ว');
+  } catch (e) {
+    fail(e);
+  }
+}
+
+export async function deleteConnection(id) {
+  const c = conn(id);
+  if (!c) return;
+  if (!(await confirmBox({ title: 'ลบการเชื่อมต่อ', message: `ลบ “${c.name}” ออกจากรายการ? (ฐานข้อมูลจริงไม่ถูกแตะต้อง)`, okText: 'ลบ', danger: true }))) return;
+  if (!(await closeConnTabs(id))) return;
+  await call('DeleteConnection', id);
+  tree.forgetConn(id);
+  state.live.delete(id);
+  await loadConnections();
+}
+
+export async function disconnectConn(id) {
+  if (!(await closeConnTabs(id, true))) return;
+  await disconnect(id);
+  tree.forgetConn(id);
+}
+
+export async function tunnelInfo(id) {
+  try {
+    const t = await call('TunnelInfo', id);
+    const kv = h('div.kv');
+    const put = (k, v) => kv.append(h('b', k), h('span', v === undefined || v === null || v === '' ? '—' : String(v)));
+    put('PHP', t.php + ' (' + t.sapi + ')');
+    put('เว็บเซิร์ฟเวอร์', t.server);
+    put('ระบบ', t.os);
+    put('ไดรเวอร์', (t.drivers || []).join(', '));
+    put('ส่วนขยาย', Object.entries(t.ext || {}).filter(([, v]) => v).map(([k]) => k).join(', '));
+    put('ขีดจำกัด', Object.entries(t.limits || {}).map(([k, v]) => k + '=' + v).join(', '));
+    put('อ่านอย่างเดียว', t.readonly ? 'ใช่' : 'ไม่');
+    put('ใช้ค่าของเว็บ', t.siteConfig ? 'ใช่' + (t.site && t.site.kind ? ' (' + t.site.kind + ')' : '') : 'ไม่');
+    put('ฐานข้อมูล', t.serverVersion);
+    if (t.connectError) put('ต่อฐานข้อมูลไม่ได้', t.connectError);
+    modal({ title: 'tunnel บนเซิร์ฟเวอร์', icon: 'globe', body: kv, buttons: [{ text: 'ปิด', cls: 'primary', primary: true }] });
+  } catch (e) {
+    fail(e);
+  }
+}
+
+export async function removeTunnel(id) {
+  const c = conn(id);
+  if (!(await confirmBox({ title: 'ลบไฟล์ tunnel', message: `สั่งให้ไฟล์ ${c.http.url} ลบตัวเองออกจากเซิร์ฟเวอร์? หลังจากนี้จะต่อผ่าน tunnel นี้ไม่ได้จนกว่าจะอัปโหลดไฟล์ใหม่`, okText: 'ลบไฟล์', danger: true }))) return;
+  try {
+    await call('RemoveTunnel', id);
+    state.live.delete(id);
+    tree.forgetConn(id);
+    toast('ลบไฟล์ tunnel บนเซิร์ฟเวอร์แล้ว', 'ok');
+  } catch (e) {
+    fail(e);
+  }
+}
+
+// ---- tabs ----
+
+let qn = 0;
+export async function newQuery(o = {}) {
+  let id = o.conn;
+  if (!id) {
+    const cur = tree.current();
+    id = cur.conn;
+    if (!o.db) o.db = cur.db;
+  }
+  if (!id) {
+    const open = state.conns.filter((c) => live(c.id));
+    if (open.length === 1) id = open[0].id;
+    else if (state.conns.length === 1) id = state.conns[0].id;
+    else {
+      toast(state.conns.length ? 'เลือกการเชื่อมต่อหรือฐานข้อมูลในรายการทางซ้ายก่อน' : 'เพิ่มการเชื่อมต่อก่อน');
+      if (!state.conns.length) newConnection();
+      return;
+    }
+  }
+  try {
+    const l = await connect(id);
+    const c = conn(id);
+    let db = o.db || c.database || '';
+    if (!db && l.databases && l.databases.length === 1) db = l.databases[0];
+    qn++;
+    openTab({
+      title: o.title || 'คิวรี ' + qn,
+      icon: 'query',
+      conn: id,
+      db,
+      make: (tab) => queryView(tab, { sql: o.sql || '', path: o.path, run: o.run }),
+    });
+  } catch (e) {
+    fail(e);
+  }
+}
+
+export function openData(o) {
+  openTab({
+    key: ['data', o.conn, o.db, o.schema, o.name].join('\u0001'),
+    title: ref(o),
+    icon: o.kind === 'table' ? 'table' : 'view',
+    conn: o.conn,
+    db: o.db,
+    make: (tab) => dataView(tab, o),
+  });
+}
+
+export function openDesign(o) {
+  openTab({
+    key: ['design', o.conn, o.db, o.schema, o.name].join('\u0001'),
+    title: 'ออกแบบ ' + ref(o),
+    icon: 'design',
+    conn: o.conn,
+    db: o.db,
+    make: (tab) => designView(tab, o),
+  });
+}
+
+export function newTable(o) {
+  const c = conn(o.conn);
+  if (c && c.readOnly) return toast('การเชื่อมต่อนี้ตั้งเป็นอ่านอย่างเดียว');
+  openTab({
+    title: 'ตารางใหม่',
+    icon: 'design',
+    conn: o.conn,
+    db: o.db,
+    make: (tab) => designView(tab, { ...o, name: '', isNew: true }),
+  });
+}
+
+export function openDDL(o) {
+  openTab({
+    key: ['ddl', o.conn, o.db, o.obj.schema || '', o.obj.kind, o.obj.name, o.obj.ident || ''].join('\u0001'),
+    title: ref(o.obj),
+    icon: 'code',
+    conn: o.conn,
+    db: o.db,
+    make: (tab) => ddlView(tab, o),
+  });
+}
+
+export function queryTable(o) {
+  const c = conn(o.conn);
+  const sql = 'SELECT * FROM ' + qualified(c.driver, o.schema, o.name) + ';\n';
+  newQuery({ conn: o.conn, db: o.db, sql, title: o.name, run: true });
+}
+
+// ---- DDL actions ----
+
+async function plan(req) {
+  try {
+    return await call('PlanAction', req);
+  } catch (e) {
+    fail(e);
+    return null;
+  }
+}
+
+function closeObjectTabs(connID, db, name) {
+  for (const t of allTabs()) {
+    if (t.conn === connID && t.db === db && t.key && t.key.split('\u0001').includes(name)) closeTab(t, true);
+  }
+}
+
+export async function createDatabase(id) {
+  const c = conn(id);
+  let charsets = [];
+  try {
+    const meta = await call('DesignMeta', id);
+    charsets = meta.charsets || [];
+  } catch { /* optional */ }
+  const name = h('input.inp', { placeholder: 'ชื่อฐานข้อมูล', autofocus: true });
+  const body = h('div.form', h('label', 'ชื่อ'), name);
+  let cs = null, coll = null;
+  if (c.driver === 'mysql' && charsets.length) {
+    const def = charsets.find((x) => x.name === 'utf8mb4') ? 'utf8mb4' : charsets[0].name;
+    coll = select([['', 'ค่าเริ่มต้น']], '');
+    const fillColl = (n) => {
+      const ch = charsets.find((x) => x.name === n);
+      coll.innerHTML = '';
+      coll.append(h('option', { value: '' }, 'ค่าเริ่มต้น' + (ch && ch.default ? ' (' + ch.default + ')' : '')));
+      for (const x of (ch && ch.collations) || []) coll.append(h('option', { value: x }, x));
+    };
+    cs = select(charsets.map((x) => x.name), def, fillColl);
+    fillColl(def);
+    body.append(h('label', 'ชุดอักขระ'), cs, h('label', 'การเรียงลำดับ'), coll);
+  } else if (c.driver === 'postgres') {
+    cs = select([['', 'ค่าเริ่มต้น'], 'UTF8', 'LATIN1', 'SQL_ASCII'], 'UTF8');
+    body.append(h('label', 'Encoding'), cs);
+  }
+  const m = modal({
+    title: 'สร้างฐานข้อมูลใหม่', icon: 'db', body,
+    buttons: [{ text: 'ยกเลิก' }, { text: 'ถัดไป', cls: 'primary', primary: true, onClick: () => (name.value.trim() ? true : (toast('กรุณาใส่ชื่อ'), false)) }],
+  });
+  if (!(await m.done)) return;
+  const p = await plan({ conn: id, action: 'createDatabase', name: name.value.trim(), charset: cs ? cs.value : '', collation: coll ? coll.value : '' });
+  if (p && (await reviewPlan({ conn: id, db: '', plan: p, title: 'สร้างฐานข้อมูล', okText: 'สร้าง' }))) {
+    toast('สร้างฐานข้อมูลแล้ว', 'ok');
+    await tree.refreshConn(id);
+    tree.expandDB(id, name.value.trim());
+  }
+}
+
+export async function dropDatabase(id, db) {
+  const c = conn(id);
+  const typed = await promptBox({ title: 'ลบฐานข้อมูล', label: h('div.col', h('div.box.err', `ฐานข้อมูล “${db}” และข้อมูลทั้งหมดในนั้นจะถูกลบถาวร กู้คืนไม่ได้`), h('div', 'พิมพ์ชื่อฐานข้อมูลเพื่อยืนยัน')), okText: 'ถัดไป', placeholder: db });
+  if (typed === null) return;
+  if (typed !== db) return toast('ชื่อไม่ตรง จึงไม่ลบ');
+  if (!(await closeConnTabs(id))) return;
+  const p = await plan({ conn: id, db, action: 'dropDatabase' });
+  if (p && (await reviewPlan({ conn: id, db, plan: p, title: 'ลบฐานข้อมูล', okText: 'ลบถาวร', danger: true }))) {
+    toast('ลบ ' + db + ' แล้ว', 'ok');
+    if (c) await tree.refreshConn(id);
+  }
+}
+
+export async function createSchema(id, db) {
+  const name = await promptBox({ title: 'สร้าง schema', label: 'ชื่อ schema', okText: 'ถัดไป' });
+  if (!name) return;
+  const p = await plan({ conn: id, db, action: 'createSchema', name });
+  if (p && (await reviewPlan({ conn: id, db, plan: p, okText: 'สร้าง' }))) tree.loadObjects(id, db, true);
+}
+
+export async function dropObject(id, db, o) {
+  const kinds = { table: 'ตาราง', view: 'วิว', matview: 'materialized view', function: 'ฟังก์ชัน', procedure: 'โพรซีเยอร์', trigger: 'ทริกเกอร์', event: 'อีเวนต์', sequence: 'ซีเควนซ์', schema: 'schema' };
+  const p = await plan({ conn: id, db, action: 'drop', object: o });
+  if (!p) return;
+  const ok = await reviewPlan({ conn: id, db, plan: p, title: 'ลบ' + (kinds[o.kind] || '') + ' ' + o.name, okText: 'ลบถาวร', danger: true, message: o.kind === 'table' ? 'ตารางและข้อมูลทั้งหมดในตารางจะถูกลบถาวร' : null });
+  if (ok) {
+    closeObjectTabs(id, db, o.name);
+    toast('ลบ ' + o.name + ' แล้ว', 'ok');
+    tree.loadObjects(id, db, true);
+  }
+}
+
+export async function truncateTable(id, db, o) {
+  const p = await plan({ conn: id, db, action: 'truncate', object: o });
+  if (p && (await reviewPlan({ conn: id, db, plan: p, title: 'ล้างข้อมูลตาราง ' + o.name, okText: 'ล้างข้อมูล', danger: true, message: 'ทุกแถวในตารางนี้จะถูกลบ โครงสร้างตารางยังอยู่' }))) {
+    toast('ล้างข้อมูลแล้ว', 'ok');
+  }
+}
+
+export async function renameObject(id, db, o) {
+  const name = await promptBox({ title: 'เปลี่ยนชื่อ', label: 'ชื่อใหม่ของ ' + o.name, value: o.name, okText: 'ถัดไป' });
+  if (!name || name === o.name) return;
+  const p = await plan({ conn: id, db, action: 'rename', object: o, name });
+  if (p && (await reviewPlan({ conn: id, db, plan: p, okText: 'เปลี่ยนชื่อ' }))) {
+    closeObjectTabs(id, db, o.name);
+    tree.loadObjects(id, db, true);
+  }
+}
+
+export async function copyTable(id, db, o) {
+  const name = h('input.inp', { value: o.name + '_copy', autofocus: true });
+  const data = chk('คัดลอกข้อมูลด้วย', true);
+  const m = modal({
+    title: 'ทำสำเนาตาราง ' + o.name, icon: 'copy',
+    body: h('div.form', h('label', 'ชื่อตารางใหม่'), name, h('span'), data),
+    buttons: [{ text: 'ยกเลิก' }, { text: 'ถัดไป', cls: 'primary', primary: true, onClick: () => !!name.value.trim() }],
+  });
+  if (!(await m.done)) return;
+  const p = await plan({ conn: id, db, action: 'copy', object: o, name: name.value.trim(), withData: data.input.checked });
+  if (p && (await reviewPlan({ conn: id, db, plan: p, okText: 'สร้างสำเนา' }))) tree.loadObjects(id, db, true);
+}
+
+// ---- transfer ----
+
+export const exportTable = (o) => exportDialog(o);
+export const dumpDatabase = (o) => dumpDialog(o);
+export const importInto = (o) => importDialog(o);

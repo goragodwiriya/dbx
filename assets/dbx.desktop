@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=DBX
+GenericName=Database Manager
+GenericName[th]=จัดการฐานข้อมูล
+Comment=Manage MySQL/MariaDB, PostgreSQL and SQLite — direct, over SSH or through a PHP tunnel
+Comment[th]=จัดการ MySQL/MariaDB, PostgreSQL, SQLite — ต่อตรง ผ่าน SSH หรือผ่าน PHP tunnel
+Exec=dbx
+Icon=dbx
+Terminal=false
+Categories=Development;Database;
+Keywords=mysql;mariadb;postgresql;sqlite;sql;database;
+StartupWMClass=dbx
