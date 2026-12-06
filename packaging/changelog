@@ -1,0 +1,6 @@
+dbx (0.1.0) unstable; urgency=medium
+
+  * First release: MySQL/MariaDB, PostgreSQL, SQLite and SQL Server,
+    connected directly, over SSH or through an encrypted PHP tunnel.
+
+ -- @MAINTAINER@  Sun, 06 Dec 2026 12:00:00 +0700

@@ -1,0 +1,70 @@
+.TH DBX 1 "December 2026" "dbx 0.1.0" "User Commands"
+.SH NAME
+dbx \- database manager for MySQL/MariaDB, PostgreSQL, SQLite and SQL Server
+.SH SYNOPSIS
+.B dbx
+.RI [ file.sql ...]
+.br
+.B dbx serve
+.RB [ \-port
+.IR N ]
+.RB [ \-open=false ]
+.RI [ file.sql ...]
+.br
+.B dbx tunnel
+.RI [ options ]
+.br
+.B dbx version
+.SH DESCRIPTION
+.B dbx
+opens the DBX desktop window. Files given on the command line open in the
+SQL editor; when DBX is already running they open in the existing window.
+.PP
+Connections can be direct, over SSH, or through a single encrypted PHP file
+(tunnel.php) uploaded to a web host.
+.SH COMMANDS
+.TP
+.B serve
+Run the interface in a web browser instead of a window. Listens on 127.0.0.1
+only and prints a link that carries the session token; do not share it.
+.RS
+.TP
+.BI \-port " N"
+Port to listen on (0 picks a free port).
+.TP
+.B \-open=false
+Do not open the browser.
+.RE
+.TP
+.B tunnel
+Write a tunnel.php for one database to standard output, or to the file given
+with
+.BR \-o .
+Run
+.B dbx tunnel \-help
+for every option. Without
+.B \-key
+a new key is generated and printed on standard error.
+.TP
+.B version
+Print the version.
+.SH ENVIRONMENT
+.TP
+.B DBX_HOME
+Settings directory (default
+.IR ~/.config/dbx ).
+.TP
+.B DBX_TUNNEL_KEY
+Key used by
+.B dbx tunnel
+when
+.B \-key
+is not given.
+.SH FILES
+.TP
+.I ~/.config/dbx
+Connections, settings and SQL history. Passwords and tunnel keys are kept in
+the desktop keyring under the service name
+.BR dbx .
+.SH LICENSE
+MIT. See /usr/share/doc/dbx/copyright.

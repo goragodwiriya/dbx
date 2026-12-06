@@ -73,6 +73,7 @@ function about() {
   const i = state.info;
   const kv = h('div.kv',
     h('b', 'รุ่น'), h('span', i.version),
+    h('b', 'สัญญาอนุญาต'), h('span', 'MIT · © 2026 Goragod Wiriya'),
     h('b', 'โหมด'), h('span', i.mode === 'desktop' ? 'แอปเดสก์ท็อป' : 'เบราว์เซอร์ (dbx serve)'),
     h('b', 'ที่เก็บการตั้งค่า'), h('span.mono', i.configDir),
     h('b', 'ที่เก็บรหัสผ่าน'), h('span', i.secretBackend === 'keyring' ? 'keyring ของระบบ (Secret Service)' : 'ไฟล์เข้ารหัส AES-GCM ในที่เก็บการตั้งค่า'));

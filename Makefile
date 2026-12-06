@@ -7,10 +7,10 @@
 TAGS    ?= desktop,production,webkit2_41
 BIN     ?= build/dbx
 PREFIX  ?= $(HOME)/.local
-GOFLAGS ?= -trimpath
+GOFLAGS ?= -trimpath -buildmode=pie
 LDFLAGS ?= -s -w
 
-.PHONY: sql-default all frontend build serve watch test it vet install uninstall clean
+.PHONY: sql-default all frontend build serve watch test it vet install uninstall clean deb release
 
 all: frontend build
 
@@ -54,6 +54,15 @@ install: all
 	chmod 644 $(PREFIX)/share/applications/dbx.desktop
 	-update-desktop-database $(PREFIX)/share/applications 2>/dev/null
 	@echo "ติดตั้งแล้ว: คลิกขวาที่ไฟล์ .sql › เปิดด้วย DBX  (ตั้งเป็นโปรแกรมหลักของ .sql: make sql-default)"
+
+# Debian/Ubuntu/Mint package: build/dbx_<version>_<arch>.deb (+ .sha256).
+# Needs dpkg-dev. Optional: make deb HOMEPAGE=https://… MAINTAINER="Name <mail>"
+deb: all
+	HOMEPAGE="$(HOMEPAGE)" MAINTAINER="$(MAINTAINER)" BIN=$(BIN) sh packaging/build-deb.sh
+
+# Everything a release needs: checks, tests, then the package.
+release: vet test deb
+	@if command -v lintian >/dev/null; then lintian --tag-display-limit 0 build/dbx_*.deb || true; fi
 
 # Make DBX the default program for .sql files (asks nothing, undo with xdg-mime).
 sql-default:

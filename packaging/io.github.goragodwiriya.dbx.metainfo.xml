@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.goragodwiriya.dbx</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>DBX</name>
+  <developer id="io.github.goragodwiriya">
+    <name>Goragod Wiriya</name>
+  </developer>
+  <summary>Manage MySQL/MariaDB, PostgreSQL, SQLite and SQL Server databases</summary>
+  <summary xml:lang="th">จัดการฐานข้อมูล MySQL/MariaDB, PostgreSQL, SQLite และ SQL Server</summary>
+  <description>
+    <p>DBX is a desktop database manager. It connects directly, over SSH, or through a single encrypted PHP file on a web host that offers only PHP.</p>
+    <p xml:lang="th">DBX เป็นโปรแกรมจัดการฐานข้อมูล ต่อได้ทั้งแบบตรง ผ่าน SSH หรือผ่านไฟล์ PHP ไฟล์เดียวที่เข้ารหัสบนโฮสติ้งที่มีแต่ PHP</p>
+    <p>It browses and edits tables, runs and formats SQL, imports and exports data, transfers between connections, draws ER diagrams and manages users and privileges.</p>
+  </description>
+  <launchable type="desktop-id">dbx.desktop</launchable>
+  <categories>
+    <category>Development</category>
+    <category>Database</category>
+  </categories>
+  <provides>
+    <binary>dbx</binary>
+    <mediatype>application/sql</mediatype>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-12-06"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

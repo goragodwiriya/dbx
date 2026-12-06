@@ -88,7 +88,24 @@
   - การเชื่อมต่อแบบอ่านอย่างเดียวจะไม่ยอมรันคำสั่งเขียน
 - ธีมสว่างและมืด
 
-## ติดตั้งจากซอร์ส
+## ติดตั้ง
+
+### Ubuntu / Linux Mint / Debian (.deb)
+
+ดาวน์โหลด `dbx_<รุ่น>_amd64.deb` แล้วดับเบิลคลิก หรือติดตั้งด้วยคำสั่ง:
+
+```bash
+sha256sum -c dbx_0.1.0_amd64.deb.sha256      # (ไม่บังคับ) ตรวจว่าไฟล์ไม่เสีย
+sudo apt install ./dbx_0.1.0_amd64.deb      # apt ติดตั้ง GTK และ WebKitGTK ที่ต้องใช้ให้เอง
+```
+
+ใช้ได้กับ Ubuntu 24.04 ขึ้นไป, Linux Mint 22 ขึ้นไป และ Debian 13 ขึ้นไป (ต้องมี glibc 2.34+ และ WebKitGTK 4.1)
+หลังติดตั้ง DBX อยู่ในเมนูโปรแกรมหมวด Development ปักไว้ที่ panel หรือ dock ได้ และคลิกขวาที่ไฟล์ `.sql` แล้วเลือก “เปิดด้วย DBX” ได้
+ถอนการติดตั้งด้วย `sudo apt remove dbx` การเชื่อมต่อที่บันทึกไว้ใน `~/.config/dbx` และรหัสผ่านใน keyring ยังอยู่
+
+ถ้าเคยติดตั้งจากซอร์สด้วย `make install` ให้รัน `make uninstall` ก่อน ไม่อย่างนั้นเมนูจะเปิดตัวที่อยู่ใน `~/.local`
+
+### ติดตั้งจากซอร์ส
 
 ต้องมี Go 1.26.11 ขึ้นไป, Node 18 ขึ้นไป และไลบรารีของหน้าต่าง:
 
@@ -190,6 +207,7 @@ internal/app/         ฟังก์ชันที่หน้าจอเร�
 internal/db/          ไดรเวอร์และ dialect ของแต่ละฐานข้อมูล, SSH, HTTP tunnel
 internal/store/       การเชื่อมต่อ, รหัสผ่าน, ค่าตั้ง, ประวัติ
 tunnel/tunnel.php     ฝั่ง PHP ของ tunnel (ฝังในโปรแกรม)
+packaging/            สคริปต์สร้าง .deb, man page, changelog, AppStream metainfo
 frontend/src/         หน้าจอ (JavaScript ล้วน + CodeMirror, bundle ด้วย esbuild)
 ```
 
@@ -202,3 +220,18 @@ frontend/src/         หน้าจอ (JavaScript ล้วน + CodeMirror, 
     - ใช้คอนเทนเนอร์ได้ เช่น `docker run -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=… -p 127.0.0.1:1433:1433 mcr.microsoft.com/mssql/server:2022-latest`
   - ผู้ใช้ทดสอบ: MySQL `dbx`/`dbx`, PostgreSQL `postgres`/`dbx`
 - ตอนทดสอบให้ตั้ง `DBX_HOME=<โฟลเดอร์ชั่วคราว> DBX_SECRETS=file` จะได้ไม่แตะการเชื่อมต่อและ keyring จริง
+
+### ออกรุ่นใหม่
+
+1. แก้เลขรุ่นใน `internal/app/app.go` (`Version`), เพิ่มรายการบนสุดใน `packaging/changelog`, เพิ่ม `<release>` ใน `packaging/io.github.goragodwiriya.dbx.metainfo.xml` และแก้รุ่นในบรรทัด `.TH` ของ `packaging/dbx.1` (`make deb` จะหยุดถ้าเลขรุ่นไม่ตรงกัน)
+2. `make release`: รัน vet, unit test, build แล้วสร้าง `build/dbx_<รุ่น>_amd64.deb` กับ `.sha256` จากนั้นตรวจด้วย lintian ถ้ามี (ต้องมี `dpkg-dev`)
+   - ใส่หน้าเว็บของโปรเจ็คด้วย `make release HOMEPAGE=https://…`
+   - ควรรัน `make it …` กับเซิร์ฟเวอร์จริงก่อนออกรุ่น
+3. อัปโหลด `.deb` และ `.sha256` ไปที่หน้า release เช่น GitHub Releases
+
+แพ็กเกจรวม license ของไลบรารีที่ฝังอยู่ในโปรแกรมไว้ที่ `/usr/share/doc/dbx/THIRD-PARTY-LICENSES` และใส่ dependency ตามที่ `dpkg-shlibdeps` อ่านได้จาก binary
+build บนดิสโทรรุ่นเก่าที่สุดที่ต้องการรองรับ เพราะ binary ต้องการ glibc รุ่นเดียวกับเครื่องที่ build หรือใหม่กว่า
+
+## License
+
+MIT ดู [LICENSE](LICENSE) (ไลบรารีที่ใช้ร่วมมี license ของตัวเอง ส่วนใหญ่เป็น MIT/BSD และ go-sql-driver/mysql เป็น MPL-2.0)
