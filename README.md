@@ -2,7 +2,7 @@
 
 **เว็บไซต์และคู่มือ: https://goragodwiriya.github.io/dbx/**
 
-โปรแกรมจัดการ MySQL / MariaDB, PostgreSQL, SQLite และ Microsoft SQL Server แบบเดียวกับ Navicat
+โปรแกรมจัดการ MySQL / MariaDB, PostgreSQL, SQLite และ Microsoft SQL Server
 และใช้เป็นตัวแก้ไฟล์ `.sql` ได้ (คลิกขวาที่ไฟล์ › เปิดด้วย DBX)
 ต่อฐานข้อมูลได้ 3 ทาง:
 
