@@ -104,6 +104,8 @@ type Plan struct {
 	Post []string `json:"post,omitempty"`
 	Tx   bool     `json:"tx"`
 	Note string   `json:"note,omitempty"`
+	// Secret marks a plan that holds a password: it stays out of the history.
+	Secret bool `json:"secret,omitempty"`
 }
 
 func (p Plan) All() []string {

@@ -496,6 +496,8 @@ function showMenu(r, x, y) {
     items = [
       l ? { label: 'ตัดการเชื่อมต่อ', icon: 'unplug', action: () => act.disconnectConn(c.id) } : { label: 'เชื่อมต่อ', icon: 'plug', action: () => expandConn(c.id) },
       { label: 'คิวรีใหม่', icon: 'query', key: 'Ctrl+T', action: () => act.newQuery({ conn: c.id }) },
+      c.driver !== 'sqlite' ? { label: 'จัดการเซิร์ฟเวอร์ (สถานะ การเชื่อมต่อ ค่าตั้ง)', icon: 'server', action: () => act.openServer({ conn: c.id }) } : null,
+      c.driver !== 'sqlite' ? { label: 'ผู้ใช้และสิทธิ์…', icon: 'users', action: () => act.openServer({ conn: c.id, sub: 'users' }) } : null,
       c.driver !== 'sqlite' ? { label: 'สร้างฐานข้อมูลใหม่…', icon: 'db', disabled: ro, action: () => act.createDatabase(c.id) } : null,
       { label: 'รีเฟรช', icon: 'refresh', key: 'F5', action: () => refreshConn(c.id) },
       '-',
@@ -517,6 +519,8 @@ function showMenu(r, x, y) {
       { label: 'สำรองฐานข้อมูล (dump)…', icon: 'archive', action: () => act.dumpDatabase({ conn: r.conn, db: r.db }) },
       { label: 'โอน/สำเนาไปยังที่อื่น…', icon: 'transfer', action: () => act.transferData({ conn: r.conn, db: r.db }) },
       { label: 'เครื่องมือ: ตรวจสอบ ซ่อม บีบอัด เปลี่ยน engine/collation…', icon: 'wrench', action: () => act.maintenance({ conn: r.conn, db: r.db }) },
+      { label: 'ER diagram', icon: 'erd', action: () => act.openERD({ conn: r.conn, db: r.db }) },
+      c.driver !== 'sqlite' ? { label: 'ผู้ใช้และสิทธิ์…', icon: 'users', action: () => act.openServer({ conn: r.conn, sub: 'users', db: r.db }) } : null,
       '-',
       { label: 'รีเฟรช', icon: 'refresh', key: 'F5', action: () => loadObjects(r.conn, r.db, true) },
       { label: 'คัดลอกชื่อ', icon: 'copy', action: () => copyText(r.db) },
@@ -527,6 +531,7 @@ function showMenu(r, x, y) {
     items = [
       { label: 'คิวรีใหม่', icon: 'query', action: () => act.newQuery({ conn: r.conn, db: r.db, sql: c.driver === 'postgres' && r.schema !== 'public' ? 'SET search_path TO ' + r.schema + ';\n' : '' }) },
       { label: 'สร้างตารางใหม่', icon: 'plus', disabled: ro, action: () => act.newTable({ conn: r.conn, db: r.db, schema: r.schema }) },
+      { label: 'ER diagram ของ schema นี้', icon: 'erd', action: () => act.openERD({ conn: r.conn, db: r.db, schema: r.schema }) },
       { label: 'รีเฟรช', icon: 'refresh', action: () => loadObjects(r.conn, r.db, true) },
       '-',
       { label: 'ลบ schema…', icon: 'trash', danger: true, disabled: ro, action: () => act.dropObject(r.conn, r.db, { kind: 'schema', name: r.schema, schema: r.schema }) },

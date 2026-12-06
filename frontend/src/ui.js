@@ -171,7 +171,17 @@ window.addEventListener('resize', closeMenu);
 
 // ---- plans (DDL the user reviews before it runs) ----
 
+// maskSecrets hides passwords in SQL that is shown or copied.
+export function maskSecrets(sql) {
+  return sql.replace(/((?:PASSWORD\s*=?\s*|IDENTIFIED BY\s+)N?)'(?:[^']|'')*'/gi, "$1'••••••'");
+}
+
 function planText(p) {
+  if (p.secret) return maskSecrets(planTextRaw(p));
+  return planTextRaw(p);
+}
+
+function planTextRaw(p) {
   const parts = [];
   if (p.pre && p.pre.length) parts.push(...p.pre.map((s) => s + ';'));
   if (p.tx && p.body.length > 1) parts.push('-- ทั้งหมดนี้รันในทรานแซกชันเดียว');

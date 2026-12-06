@@ -13,6 +13,8 @@ import { connectionDialog } from './dialogs/connection.js';
 import { exportDialog, dumpDialog, importDialog } from './dialogs/transfer.js';
 import { transferDialog } from './dialogs/xfer.js';
 import { toolsDialog } from './dialogs/tools.js';
+import { serverView } from './views/server.js';
+import { erdView } from './views/erd.js';
 
 const ref = (o) => displayName(o);
 
@@ -373,3 +375,32 @@ export const dumpDatabase = (o) => dumpDialog(o);
 export const importInto = (o) => importDialog(o);
 export const transferData = (o) => transferDialog(o);
 export const maintenance = (o) => toolsDialog(o);
+
+// ---- server, users, diagrams ----
+
+/** openServer({conn, sub, db, user}) — sub: overview | processes | settings | users */
+export function openServer(o) {
+  const c = conn(o.conn);
+  if (!c) return;
+  if (c.driver === 'sqlite') return toast('SQLite เป็นไฟล์ ไม่มีเซิร์ฟเวอร์หรือผู้ใช้ให้จัดการ — ใช้ “เครื่องมือ” ของฐานข้อมูลแทน');
+  const t = openTab({
+    key: 'server\u0001' + o.conn,
+    title: 'เซิร์ฟเวอร์ ' + c.name,
+    icon: 'server',
+    conn: o.conn,
+    db: o.db || '',
+    make: (tab) => serverView(tab, o),
+  });
+  if (t && t.view && t.view.go && o.sub) t.view.go(o.sub, o);
+}
+
+export function openERD(o) {
+  openTab({
+    key: ['erd', o.conn, o.db, o.schema || ''].join('\u0001'),
+    title: 'ER ' + o.db + (o.schema && o.schema !== 'public' && o.schema !== 'dbo' ? '.' + o.schema : ''),
+    icon: 'erd',
+    conn: o.conn,
+    db: o.db,
+    make: (tab) => erdView(tab, o),
+  });
+}

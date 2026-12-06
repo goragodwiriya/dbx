@@ -52,6 +52,12 @@ function topbar() {
       const c = current();
       act.transferData(c.conn ? { conn: c.conn, db: c.db, objects: c.obj && c.obj.kind === 'table' ? [c.obj] : undefined } : {});
     }),
+    btn('erd', 'ER diagram', 'แผนภาพตารางและความสัมพันธ์ของฐานข้อมูลที่เลือก', () => { const c = needDB('ER diagram'); if (c) act.openERD({ conn: c.conn, db: c.db, schema: c.schema || '' }); }),
+    btn('server', 'เซิร์ฟเวอร์', 'สถานะ การเชื่อมต่อที่ทำงานอยู่ ค่าตั้ง ผู้ใช้และสิทธิ์ ของการเชื่อมต่อที่เลือก', () => {
+      const c = current();
+      if (!c.conn) return toast('เลือกการเชื่อมต่อในรายการทางซ้ายก่อน');
+      act.openServer({ conn: c.conn, db: c.db });
+    }),
     btn('wrench', 'เครื่องมือ', 'ตรวจสอบ ซ่อม บีบอัด อัปเดตสถิติ เปลี่ยน engine/collation ล้างข้อมูล … ของฐานข้อมูลหรือตารางที่เลือก', () => {
       const c = needDB('เครื่องมือ');
       if (c) act.maintenance({ conn: c.conn, db: c.db, objects: c.obj && c.obj.kind === 'table' ? [c.obj] : undefined });
