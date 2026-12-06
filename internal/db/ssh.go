@@ -107,22 +107,32 @@ func (s *sshDialer) auth() ([]ssh.AuthMethod, error) {
 }
 
 func (s *sshDialer) hostKey(hostname string, remote net.Addr, key ssh.PublicKey) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	return s.verifyHostKey(filepath.Join(home, ".ssh", "known_hosts"), hostname, remote, key)
+}
+
+func (s *sshDialer) verifyHostKey(path, hostname string, remote net.Addr, key ssh.PublicKey) error {
 	fp := ssh.FingerprintSHA256(key)
-	if home, err := os.UserHomeDir(); err == nil {
-		if cb, err := knownhosts.New(filepath.Join(home, ".ssh", "known_hosts")); err == nil {
-			err := cb(hostname, remote, key)
-			if err == nil {
-				s.seen = fp
-				return nil
-			}
-			var ke *knownhosts.KeyError
-			if errors.As(err, &ke) && len(ke.Want) > 0 {
-				return fmt.Errorf("host key ของ %s ไม่ตรงกับ ~/.ssh/known_hosts (ได้ %s) — อาจมีผู้ดักกลางทาง", hostname, fp)
-			}
+	cb, err := knownhosts.New(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("known_hosts: %w", err)
+	}
+	if err == nil {
+		err = cb(hostname, remote, key)
+		var unknown *knownhosts.KeyError
+		if err != nil && !(errors.As(err, &unknown) && len(unknown.Want) == 0) {
+			return fmt.Errorf("SSH host key ของ %s: %w", hostname, err)
 		}
 	}
-	if s.cfg.HostKey != "" && s.cfg.HostKey != fp {
-		return fmt.Errorf("host key ของ %s เปลี่ยนจาก %s เป็น %s — ถ้าเปลี่ยนเครื่องจริง ให้ล้างค่า host key ในการเชื่อมต่อ", hostname, s.cfg.HostKey, fp)
+	pinned := s.cfg.HostKey
+	if pinned == "" {
+		pinned = s.seen
+	}
+	if pinned != "" && pinned != fp {
+		return fmt.Errorf("host key ของ %s เปลี่ยนจาก %s เป็น %s — ถ้าเปลี่ยนเครื่องจริง ให้ล้างค่า host key ในการเชื่อมต่อ", hostname, pinned, fp)
 	}
 	s.seen = fp
 	return nil

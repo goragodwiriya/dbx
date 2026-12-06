@@ -64,6 +64,7 @@ function finished(j) {
   if (j.state === 'done') toast(j.title + ' — เสร็จแล้ว' + (j.errors && j.errors.length ? ` (มีข้อผิดพลาด ${j.errors.length} รายการ)` : ''), j.errors && j.errors.length ? 'err' : 'ok', 5000);
   else if (j.state === 'error') toast(j.title + ' — ไม่สำเร็จ: ' + j.message, 'err');
   if (j.kind === 'import' && j.conn && j.db) tree.loadObjects(j.conn, j.db, true);
+  if (j.kind === 'transfer' && j.conn) tree.refreshConn(j.conn).then(() => tree.loadObjects(j.conn, j.db, true));
 }
 
 function render() {
@@ -79,7 +80,7 @@ function render() {
     jobs.some((j) => j.state !== 'running') ? h('button.btn', { on: { click: () => call('ClearJobs').then(poll).catch(fail) } }, 'ล้างที่เสร็จแล้ว') : null,
     h('button.btn.icon', { title: 'ปิด', on: { click: closePanel } }, icon('x'))));
   if (!jobs.length) {
-    panel.append(h('div.job.muted', 'ยังไม่มีงาน — การส่งออก สำรอง และนำเข้าข้อมูลจะแสดงที่นี่'));
+    panel.append(h('div.job.muted', 'ยังไม่มีงาน — การส่งออก สำรอง นำเข้า และโอนข้อมูลจะแสดงที่นี่'));
     return;
   }
   for (const j of jobs) {

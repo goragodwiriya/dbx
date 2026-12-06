@@ -8,10 +8,11 @@ import { driverName, viaName } from './util.js';
 const tabs = [];
 let active = null;
 let welcome = null;
-let tabbar, tabbody, statusbar;
+let tabbar, tabbody, statusbar, tabtools;
 
 export function initTabs(makeWelcome) {
   tabbar = $('#tabbar');
+  tabtools = $('#tabtools');
   tabbody = $('#tabbody');
   statusbar = $('#statusbar');
   welcome = makeWelcome;
@@ -141,6 +142,12 @@ export async function closeConnTabs(connID, ask) {
 function renderBar() {
   if (!tabbar) return;
   clear(tabbar);
+  if (tabtools) {
+    clear(tabtools);
+    if (tabs.length > 0) {
+      tabtools.append(h('button.btn', { title: 'ปิดทุกแท็บ (แท็บที่ยังไม่ได้บันทึกจะถามก่อน)', on: { click: () => closeTabs(tabs.slice()) } }, icon('x'), 'ปิดทั้งหมด'));
+    }
+  }
   for (const t of tabs) {
     const c = t.conn && conn(t.conn);
     const el = h('div.tab' + (t === active ? '.on' : ''), { 'data-id': t.id, title: tabTip(t) },

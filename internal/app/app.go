@@ -31,10 +31,11 @@ type Dialogs interface {
 }
 
 type live struct {
-	cfg     db.ConnConfig
-	ex      db.Executor
-	d       db.Dialect
-	version string
+	lockedDB string
+	cfg      db.ConnConfig
+	ex       db.Executor
+	d        db.Dialect
+	version  string
 
 	mu     sync.Mutex
 	tables map[string]*db.TableInfo
@@ -165,14 +166,16 @@ func validateConn(c *db.ConnConfig) error {
 	if c.Driver == db.SQLite && c.Via == db.ViaSSH {
 		return errors.New("SQLite ใช้ผ่าน SSH ไม่ได้ เลือก “ต่อตรง” หรือ “HTTP tunnel”")
 	}
-	if c.Driver == db.SQLite && strings.TrimSpace(c.Path) == "" {
+	if c.Driver == db.SQLite && !(c.Via == db.ViaHTTP && c.HTTP.SiteConfig) && strings.TrimSpace(c.Path) == "" {
 		return errors.New("กรุณาระบุไฟล์ SQLite")
 	}
 	if c.Via == db.ViaSSH && (c.SSH.Host == "" || c.SSH.User == "") {
 		return errors.New("กรุณากรอกเครื่องและผู้ใช้ของ SSH")
 	}
-	if c.Via == db.ViaHTTP && !strings.HasPrefix(c.HTTP.URL, "http://") && !strings.HasPrefix(c.HTTP.URL, "https://") {
-		return errors.New("URL ของ tunnel ต้องขึ้นต้นด้วย http:// หรือ https://")
+	if c.Via == db.ViaHTTP {
+		if err := db.ValidateTunnelURL(*c); err != nil {
+			return err
+		}
 	}
 	if c.Env == "" {
 		c.Env = "dev"
@@ -317,6 +320,7 @@ type ConnectResult struct {
 	Stateful  bool     `json:"stateful"`
 	ReadOnly  bool     `json:"readOnly"`
 	Driver    string   `json:"driver"`
+	LockedDB  string   `json:"lockedDb,omitempty"` // a tunnel pinned to one database
 }
 
 func (a *App) open(id string) (*live, error) {
@@ -339,20 +343,49 @@ func (a *App) open(id string) (*live, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	r, err := db.Query(ctx, ex, c.Database, db.VersionSQL(c.Driver))
-	if err != nil {
-		ex.Close()
-		return nil, err
-	}
 	version := ""
-	if len(r.Rows) > 0 {
-		version = db.Str(r.Rows[0][0])
+	lockedDB := ""
+	if t, ok := ex.(interface {
+		Ping(context.Context, bool) (*db.TunnelInfo, error)
+	}); ok {
+		info, err := t.Ping(ctx, true)
+		if err != nil {
+			ex.Close()
+			return nil, err
+		}
+		if info.ConnectError != "" {
+			ex.Close()
+			return nil, errors.New(info.ConnectError)
+		}
+		c.ReadOnly = c.ReadOnly || info.ReadOnly
+		version = info.ServerVersion
+		if info.TargetMode != "client" {
+			lockedDB = info.Target.Database
+			if info.TargetMode == "site" {
+				lockedDB = info.Site["dbname"]
+			}
+			if c.Driver == db.SQLite {
+				lockedDB = "main"
+			}
+		}
+	} else {
+		r, err := db.Query(ctx, ex, c.Database, db.VersionSQL(c.Driver))
+		if err != nil {
+			ex.Close()
+			return nil, err
+		}
+		if len(r.Rows) > 0 {
+			version = db.Str(r.Rows[0][0])
+		}
 	}
 	if hk, ok := ex.(interface{ HostKey() string }); ok && hk.HostKey() != "" && c.SSH.HostKey == "" {
 		c.SSH.HostKey = hk.HostKey()
-		a.store.Save(c, nil)
+		if _, err := a.store.Save(c, nil); err != nil {
+			ex.Close()
+			return nil, fmt.Errorf("บันทึก SSH host key ไม่สำเร็จ: %w", err)
+		}
 	}
-	l = &live{cfg: c, ex: ex, d: db.NewDialect(c.Driver, version), version: version, tables: map[string]*db.TableInfo{}}
+	l = &live{lockedDB: lockedDB, cfg: c, ex: ex, d: db.NewDialect(c.Driver, version), version: version, tables: map[string]*db.TableInfo{}}
 	a.mu.Lock()
 	if old := a.conns[id]; old != nil {
 		a.mu.Unlock()
@@ -371,11 +404,11 @@ func (a *App) Connect(id string) (*ConnectResult, error) {
 	}
 	ctx, cancel := bg()
 	defer cancel()
-	dbs, err := l.d.Databases(ctx, l.ex)
+	dbs, err := l.databases(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &ConnectResult{Version: l.version, Databases: dbs, Stateful: l.ex.Stateful(), ReadOnly: l.cfg.ReadOnly, Driver: string(l.cfg.Driver)}, nil
+	return &ConnectResult{Version: l.version, Databases: dbs, Stateful: l.ex.Stateful(), ReadOnly: l.cfg.ReadOnly, Driver: string(l.cfg.Driver), LockedDB: l.lockedDB}, nil
 }
 
 func (a *App) Disconnect(id string) {
@@ -397,7 +430,7 @@ func (a *App) Databases(id string) ([]string, error) {
 	}
 	ctx, cancel := bg()
 	defer cancel()
-	return l.d.Databases(ctx, l.ex)
+	return l.databases(ctx)
 }
 
 func (a *App) Objects(id, database string) ([]db.Object, error) {
@@ -478,4 +511,18 @@ func (a *App) History(id, q string) []store.HistoryItem {
 		h = []store.HistoryItem{}
 	}
 	return h
+}
+
+func (a *App) ClearHistory(id string) error {
+	if id == "" {
+		return errors.New("เลือกการเชื่อมต่อที่จะล้างประวัติ")
+	}
+	return a.store.ClearHistory(id)
+}
+
+func (l *live) databases(ctx context.Context) ([]string, error) {
+	if l.lockedDB != "" {
+		return []string{l.lockedDB}, nil
+	}
+	return l.d.Databases(ctx, l.ex)
 }

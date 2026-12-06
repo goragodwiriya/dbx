@@ -134,7 +134,9 @@ func (a *App) Run(req RunReq) (*RunResult, error) {
 			l.forget(req.DB)
 		}
 	}
-	a.store.AddHistory(hist...)
+	if l.cfg.HistoryMode == "on" || (l.cfg.HistoryMode == "" && l.cfg.Env != "prod") {
+		a.store.AddHistory(hist...)
+	}
 	if hasUse && drv == db.MySQL && l.ex.Stateful() {
 		if r, err := l.ex.Exec(context.Background(), "", []db.Stmt{{SQL: "SELECT DATABASE()"}}, db.ExecOptions{Session: session}); err == nil && len(r) > 0 && len(r[0].Rows) > 0 {
 			out.DB = db.Str(r[0].Rows[0][0])
@@ -345,6 +347,8 @@ func (a *App) SaveChanges(req ChangesReq) (*ChangesResult, error) {
 	for _, s := range out.SQL {
 		hist = append(hist, store.HistoryItem{Time: time.Now(), Conn: req.Conn, DB: req.DB, SQL: s})
 	}
-	a.store.AddHistory(hist...)
+	if l.cfg.HistoryMode == "on" || (l.cfg.HistoryMode == "" && l.cfg.Env != "prod") {
+		a.store.AddHistory(hist...)
+	}
 	return out, nil
 }

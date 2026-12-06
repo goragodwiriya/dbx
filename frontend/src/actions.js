@@ -11,6 +11,7 @@ import { designView } from './views/design.js';
 import { ddlView } from './views/ddl.js';
 import { connectionDialog } from './dialogs/connection.js';
 import { exportDialog, dumpDialog, importDialog } from './dialogs/transfer.js';
+import { transferDialog } from './dialogs/xfer.js';
 
 const ref = (o) => (o.schema && o.schema !== 'public' ? o.schema + '.' : '') + o.name;
 
@@ -310,3 +311,4 @@ export async function copyTable(id, db, o) {
 export const exportTable = (o) => exportDialog(o);
 export const dumpDatabase = (o) => dumpDialog(o);
 export const importInto = (o) => importDialog(o);
+export const transferData = (o) => transferDialog(o);

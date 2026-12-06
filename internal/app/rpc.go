@@ -15,7 +15,6 @@ import (
 	"strings"
 )
 
-
 // RPCHandler exposes App over HTTP for browser mode: POST /rpc/<Method> with
 // a JSON array of arguments and the session token in X-DBX-Token.
 func RPCHandler(a *App, assets fs.FS, token string) http.Handler {

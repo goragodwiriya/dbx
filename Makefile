@@ -1,6 +1,6 @@
 # DBX build.  `make` = frontend + desktop binary in build/dbx
 #
-# Needs: Go 1.22+, Node 18+, and for the desktop window
+# Needs: Go 1.26.11+, Node 18+, and for the desktop window
 #   Debian/Ubuntu: sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev
 # (older distros with only webkit2gtk-4.0: make TAGS=desktop,production)
 
@@ -35,13 +35,13 @@ vet:
 	go vet -tags $(TAGS) ./...
 
 test:
-	go test ./internal/...
+	go test ./internal/... ./tunnel
 
 # Integration tests against real servers, e.g.
 #   make it DBX_MYSQL=127.0.0.1:3307 DBX_PG=127.0.0.1:5433
 # (user dbx/dbx on MySQL, postgres/dbx on PostgreSQL; needs php-cli with pdo_mysql/pdo_pgsql/pdo_sqlite)
 it:
-	DBX_IT=1 DBX_MYSQL=$(DBX_MYSQL) DBX_PG=$(DBX_PG) go test -count=1 -run Integration ./internal/db/
+	DBX_IT=1 DBX_MYSQL=$(DBX_MYSQL) DBX_PG=$(DBX_PG) go test -count=1 -run "Integration|Transfer" ./internal/db/ ./internal/app/
 
 install: all
 	install -Dm755 $(BIN) $(PREFIX)/bin/dbx

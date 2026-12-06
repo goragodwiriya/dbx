@@ -313,7 +313,16 @@ export function queryView(tab, o) {
     };
     q.oninput = () => load().catch(fail);
     all.firstChild.onchange = () => load().catch(fail);
-    const m = modal({ title: 'ประวัติคำสั่ง', icon: 'history', wide: true, body: h('div.col', h('div.row', q, all), list), buttons: [{ text: 'ปิด', cls: 'primary', primary: true }] });
+    const m = modal({ title: 'ประวัติคำสั่ง', icon: 'history', wide: true, body: h('div.col', h('div.row', q, all), list), buttons: [
+      { text: 'ล้างประวัติการเชื่อมต่อนี้', close: false, onClick: async () => {
+        if (await confirmBox({ title: 'ล้างประวัติ', message: 'ลบประวัติ SQL ของ ' + c.name + ' ทั้งหมด?', okText: 'ล้างประวัติ', danger: true })) {
+          await call('ClearHistory', tab.conn);
+          await load();
+        }
+        return false;
+      } },
+      { text: 'ปิด', cls: 'primary', primary: true },
+    ] });
     load().catch(fail);
   }
 

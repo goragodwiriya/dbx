@@ -28,7 +28,7 @@ function needDB(what) {
 function topbar() {
   const bar = $('#topbar');
   const btn = (ic, text, title, fn, cls = '') => h('button.btn' + cls, { title, on: { click: fn } }, icon(ic), text);
-  const jobsBtn = btn('activity', 'งาน', 'งานเบื้องหลัง: ส่งออก สำรอง นำเข้า', () => {});
+  const jobsBtn = btn('activity', 'งาน', 'งานเบื้องหลัง: ส่งออก สำรอง นำเข้า โอนข้อมูล', () => {});
   const themeBtn = btn(document.documentElement.classList.contains('dark') ? 'sun' : 'moon', '', 'สลับโหมดสว่าง/มืด', () => {
     const dark = !document.documentElement.classList.contains('dark');
     saveSetting('theme', dark ? 'dark' : 'light');
@@ -47,6 +47,10 @@ function topbar() {
       act.exportTable({ conn: c.conn, db: c.db, schema: c.obj.schema || '', table: c.obj.name });
     }),
     btn('archive', 'สำรอง', 'สำรองฐานข้อมูลที่เลือกเป็นไฟล์ .sql', () => { const c = needDB('สำรอง'); if (c) act.dumpDatabase({ conn: c.conn, db: c.db }); }),
+    btn('transfer', 'โอนข้อมูล', 'คัดลอกตารางหรือทั้งฐานข้อมูลไปยังการเชื่อมต่ออื่น (ข้ามชนิดฐานข้อมูลได้)', () => {
+      const c = current();
+      act.transferData(c.conn ? { conn: c.conn, db: c.db, objects: c.obj && c.obj.kind === 'table' ? [c.obj] : undefined } : {});
+    }),
     h('span.sp'),
     jobsBtn,
     themeBtn,

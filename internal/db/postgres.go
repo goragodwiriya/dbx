@@ -615,7 +615,8 @@ func (p *pgDialect) DumpTable(ctx context.Context, ex Executor, db string, t *Ta
 	ref := p.Ref("", t.Schema, t.Name)
 	var lines []string
 	for _, c := range t.Columns {
-		lines = append(lines, p.colDef(c, true))
+		// The dump does not carry sequences, so a nextval() default becomes serial.
+		lines = append(lines, p.colDef(DumpSerial(c), true))
 	}
 	var after []string
 	for _, k := range t.Checks {

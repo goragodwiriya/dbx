@@ -2,11 +2,15 @@ package db
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -130,6 +134,35 @@ func pgQuote(v string) string {
 	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
 }
 
+func certificatePool(path string) (*x509.CertPool, error) {
+	if path == "" {
+		return nil, nil
+	}
+	pem, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, errors.New("ไฟล์ CA ต้องเป็นใบรับรอง PEM")
+	}
+	return pool, nil
+}
+
+func (e *sqlExecutor) sslMode() string {
+	if e.ssh == nil && e.cfg.Env == "prod" {
+		return "verify-full"
+	}
+	// Older profiles stored PostgreSQL's default "prefer" for MySQL as well.
+	if e.cfg.SSLMode != "" && !(e.cfg.Driver == MySQL && e.cfg.SSLMode == "prefer") {
+		return e.cfg.SSLMode
+	}
+	if e.ssh != nil || (e.cfg.Env != "prod" && (e.cfg.Host == "" || e.cfg.Host == "localhost" || net.ParseIP(e.cfg.Host).IsLoopback())) {
+		return "disable"
+	}
+	return "verify-full"
+}
+
 func (e *sqlExecutor) open(db string) (*sql.DB, error) {
 	switch e.cfg.Driver {
 	case MySQL:
@@ -141,7 +174,19 @@ func (e *sqlExecutor) open(db string) (*sql.DB, error) {
 		mc.DBName = db
 		mc.Timeout = e.timeout
 		mc.ClientFoundRows = true
-		mc.AllowCleartextPasswords = e.ssh != nil
+		mode := e.sslMode()
+		switch mode {
+		case "verify-full":
+			roots, err := certificatePool(e.cfg.CAFile)
+			if err != nil {
+				return nil, err
+			}
+			mc.TLS = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+		case "disable":
+		default:
+			return nil, fmt.Errorf("unsupported MySQL TLS mode %q", mode)
+		}
+		mc.AllowCleartextPasswords = e.ssh != nil || mc.TLS != nil
 		mc.DialFunc = e.dialFunc()
 		mc.Loc = time.Local
 		if err := mc.Apply(mysql.Charset("utf8mb4", "")); err != nil {
@@ -153,13 +198,13 @@ func (e *sqlExecutor) open(db string) (*sql.DB, error) {
 		}
 		return sql.OpenDB(conn), nil
 	case Postgres:
-		ssl := e.cfg.SSLMode
-		if ssl == "" {
-			ssl = "prefer"
-		}
+		ssl := e.sslMode()
 		host, port, _ := net.SplitHostPort(e.hostPort(5432))
 		dsn := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s connect_timeout=%d application_name=dbx",
 			pgQuote(host), port, pgQuote(e.cfg.User), pgQuote(e.sec.Password), pgQuote(db), pgQuote(ssl), int(e.timeout.Seconds()))
+		if e.cfg.CAFile != "" {
+			dsn += " sslrootcert=" + pgQuote(e.cfg.CAFile)
+		}
 		pc, err := pgx.ParseConfig(dsn)
 		if err != nil {
 			return nil, err
@@ -175,7 +220,11 @@ func (e *sqlExecutor) open(db string) (*sql.DB, error) {
 		if strings.ContainsAny(path, "?#") {
 			return nil, errors.New("ชื่อไฟล์ SQLite ห้ามมี ? หรือ #")
 		}
-		return sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+		opts := "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+		if e.cfg.ReadOnly {
+			opts += "&mode=ro&_pragma=query_only(1)"
+		}
+		return sql.Open("sqlite", "file:"+path+opts)
 	}
 	return nil, fmt.Errorf("ไม่รู้จักชนิดฐานข้อมูล %q", e.cfg.Driver)
 }
@@ -235,6 +284,10 @@ func (e *sqlExecutor) CloseSession(id string) {
 	delete(e.sessions, id)
 	e.mu.Unlock()
 	if s != nil {
+		// The session may have changed its connection (USE, SET, PRAGMA,
+		// temporary tables). Throw it away rather than hand it back to the
+		// pool, where the next caller would inherit those settings.
+		s.conn.Raw(func(any) error { return driver.ErrBadConn })
 		s.conn.Close()
 	}
 }
@@ -428,7 +481,7 @@ func runStmt(ctx context.Context, q queryer, st Stmt, opt ExecOptions, d Driver,
 		}
 		defer rows.Close()
 		out.HasRows = true
-		if err := readRows(rows, &out.StmtResult, limit, budget); err != nil {
+		if err := readRows(rows, &out.StmtResult, limit, budget, opt.FullBinary); err != nil {
 			out.Error = errText(err)
 		}
 		return out
@@ -445,7 +498,7 @@ func runStmt(ctx context.Context, q queryer, st Stmt, opt ExecOptions, d Driver,
 	return out
 }
 
-func readRows(rows *sql.Rows, r *StmtResult, limit int, budget *int) error {
+func readRows(rows *sql.Rows, r *StmtResult, limit int, budget *int, fullBinary bool) error {
 	types, err := rows.ColumnTypes()
 	if err != nil {
 		return err
@@ -474,6 +527,14 @@ func readRows(rows *sql.Rows, r *StmtResult, limit int, budget *int) error {
 		row := make([]any, n)
 		for i := range vals {
 			c, size := NormalizeCell(vals[i], tnames[i])
+			if fullBinary && Truncated(c) {
+				switch b := vals[i].(type) {
+				case []byte:
+					c = Bin{B: base64.StdEncoding.EncodeToString(b), N: len(b)}
+				case string:
+					c = Bin{B: base64.StdEncoding.EncodeToString([]byte(b)), N: len(b)}
+				}
+			}
 			row[i] = c
 			*budget -= size
 		}

@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -96,7 +97,7 @@ func usage() {
   dbx serve              ใช้งานผ่านเบราว์เซอร์แทน (ฟังเฉพาะ 127.0.0.1)
       -port N            พอร์ต (ค่าเริ่มต้น 0 = สุ่ม)
       -open=false        ไม่ต้องเปิดเบราว์เซอร์ให้
-  dbx tunnel             พิมพ์ไฟล์ tunnel.php ออกทางหน้าจอ
+  dbx tunnel -help       ตัวเลือกสร้าง tunnel สำหรับฐานที่ระบุ (อ่านอย่างเดียว อายุ 1 วัน)
       -key K             กุญแจ (ไม่ใส่ = สร้างใหม่และแสดงไว้ที่ stderr)
       -readonly          ให้ tunnel รันได้แค่คำสั่งอ่าน
       -site              ใช้ค่าเชื่อมต่อฐานข้อมูลของเว็บ (Kotchasan/WordPress/Laravel)
@@ -198,23 +199,48 @@ func serve(args []string) {
 func writeTunnel(args []string) {
 	fl := flag.NewFlagSet("tunnel", flag.ExitOnError)
 	key := fl.String("key", "", "tunnel key (empty = generate)")
-	ro := fl.Bool("readonly", false, "read-only tunnel")
+	ro := fl.Bool("readonly", true, "read-only tunnel")
 	site := fl.Bool("site", false, "use the web site's own database settings")
 	out := fl.String("o", "", "write to this file instead of stdout")
+	days := fl.Int("days", 1, "validity in days (1-90)")
+	ips := fl.String("allow-ips", "", "comma-separated IP addresses or CIDRs")
+	external := fl.Bool("external-key", false, "load DBX_TUNNEL_KEY from the PHP environment")
+	client := fl.Bool("client-target", false, "allow client-selected database targets")
+	driver := fl.String("driver", "mysql", "mysql, pgsql or sqlite")
+	host := fl.String("host", "localhost", "database host")
+	port := fl.Int("port", 0, "database port")
+	user := fl.String("user", "", "database user")
+	database := fl.String("database", "", "database name")
+	path := fl.String("path", "", "SQLite path on the host")
 	fl.Parse(args)
 	if *key == "" {
-		*key = db.NewTunnelKey()
-		fmt.Fprintln(os.Stderr, "กุญแจ:", *key)
+		*key = os.Getenv("DBX_TUNNEL_KEY")
 	}
-	php, err := tunnel.Build(tunnel.Options{Key: *key, ReadOnly: *ro, SiteConfig: *site})
+	generated := *key == "" && !*external
+	if generated {
+		if err := tunnel.CheckPrivate(os.Stderr); err != nil {
+			die(err)
+		}
+		*key = db.NewTunnelKey()
+	}
+	php, err := tunnel.Build(tunnel.Options{Key: *key, Writable: !*ro, SiteConfig: *site, ClientTarget: *client, ExternalKey: *external, ExpireDays: *days, AllowIPs: strings.Split(*ips, ","), Target: tunnel.Target{Driver: *driver, Host: *host, Port: *port, User: *user, Database: *database, Path: *path}})
 	if err != nil {
 		die(err)
 	}
 	if *out == "" {
-		fmt.Print(php)
-		return
-	}
-	if err := os.WriteFile(filepath.Clean(*out), []byte(php), 0o644); err != nil {
+		if !*external {
+			if err := tunnel.CheckPrivate(os.Stdout); err != nil {
+				die(err)
+			}
+		}
+		if _, err := fmt.Print(php); err != nil {
+			die(err)
+		}
+
+	} else if err := tunnel.Save(filepath.Clean(*out), php, *external); err != nil {
 		die(err)
+	}
+	if generated {
+		fmt.Fprintln(os.Stderr, "กุญแจ:", *key)
 	}
 }

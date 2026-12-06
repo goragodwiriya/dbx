@@ -33,7 +33,7 @@ func (a *App) SaveTunnel(o tunnel.Options, name string) (string, error) {
 	if err != nil || path == "" {
 		return "", err
 	}
-	return path, os.WriteFile(path, []byte(php), 0o644)
+	return path, tunnel.Save(path, php, o.ExternalKey)
 }
 
 // TunnelInfo pings the tunnel of a saved connection.
@@ -55,19 +55,23 @@ func (a *App) TunnelInfo(id string) (*db.TunnelInfo, error) {
 
 // RemoveTunnel asks tunnel.php on the host to delete itself.
 func (a *App) RemoveTunnel(id string) error {
-	l, err := a.open(id)
+	c, sec, ok := a.store.Get(id)
+	if !ok || c.Via != db.ViaHTTP {
+		return errors.New("การเชื่อมต่อนี้ไม่ได้ใช้ HTTP tunnel")
+	}
+	ex, err := db.NewExecutor(c, sec)
 	if err != nil {
 		return err
 	}
-	t, ok := l.ex.(interface{ Remove(context.Context) error })
-	if !ok {
-		return errors.New("การเชื่อมต่อนี้ไม่ได้ใช้ HTTP tunnel")
-	}
+	defer ex.Close()
+	t := ex.(interface{ Remove(context.Context) error })
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	err = t.Remove(ctx)
+	if err := t.Remove(ctx); err != nil {
+		return err
+	}
 	a.Disconnect(id)
-	return err
+	return nil
 }
 
 // ---- files ----

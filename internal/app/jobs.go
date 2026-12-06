@@ -23,7 +23,7 @@ import (
 
 type Job struct {
 	ID      string     `json:"id"`
-	Kind    string     `json:"kind"` // export | dump | import
+	Kind    string     `json:"kind"` // export | dump | import | transfer
 	Title   string     `json:"title"`
 	State   string     `json:"state"` // running | done | error | cancelled
 	Done    int64      `json:"done"`
@@ -96,7 +96,7 @@ func (a *App) Jobs() []Job {
 	out := []Job{}
 	for _, job := range a.jobs.m {
 		cp := *job
-		cp.Errors = nil
+		cp.Errors = append([]string{}, job.Errors...)
 		out = append(out, cp)
 	}
 	sort.Slice(out, func(i, k int) bool { return out[i].Started.After(out[k].Started) })
@@ -163,7 +163,7 @@ func eachPage(ctx context.Context, l *live, database string, t *db.TableInfo, wh
 		} else {
 			q = l.d.SelectPage(database, t, db.RowIdent{}, where, nil, size, offset)
 		}
-		res, err := l.ex.Exec(ctx, database, []db.Stmt{{SQL: q, Params: params}}, db.ExecOptions{Limit: size, MaxBytes: 64 << 20})
+		res, err := l.ex.Exec(ctx, database, []db.Stmt{{SQL: q, Params: params}}, db.ExecOptions{Limit: size, MaxBytes: pageBytes(l), FullBinary: true})
 		if err != nil {
 			return err
 		}
@@ -187,6 +187,15 @@ func eachPage(ctx context.Context, l *live, database string, t *db.TableInfo, wh
 		}
 		offset += len(r.Rows)
 	}
+}
+
+// pageBytes caps one page of rows. A PHP host holds the whole page in memory
+// (often 128 MB), so pages through the tunnel stay small.
+func pageBytes(l *live) int {
+	if l.ex.Stateful() {
+		return 64 << 20
+	}
+	return 8 << 20
 }
 
 func joinQ(d db.Dialect, cols []string) string {
@@ -338,6 +347,9 @@ func (s *sqlWriter) row(cells []any) error {
 	for i, v := range cells {
 		if s.skip[i] {
 			continue
+		}
+		if db.Truncated(v) {
+			return errTruncated
 		}
 		vals = append(vals, s.d.Lit(v))
 	}
@@ -509,6 +521,9 @@ func (a *App) queryPages(ctx context.Context, l *live, database, sql string, fn 
 		return errors.New("ส่งออกได้ครั้งละหนึ่งคำสั่ง")
 	}
 	sql = pieces[0].SQL
+	if l.cfg.ReadOnly && !db.IsReadOnly(sql, l.cfg.Driver) {
+		return errors.New("การเชื่อมต่อนี้ตั้งเป็นอ่านอย่างเดียว")
+	}
 	size := pageSize(l)
 	if _, ok := db.AppendLimit(sql, l.cfg.Driver, size, 0); !ok {
 		res, err := l.ex.Exec(ctx, database, []db.Stmt{{SQL: sql}}, db.ExecOptions{Limit: -1, MaxBytes: 1 << 30})
@@ -518,9 +533,12 @@ func (a *App) queryPages(ctx context.Context, l *live, database, sql string, fn 
 		if res[0].Error != "" {
 			return errors.New(res[0].Error)
 		}
+		if res[0].More {
+			return errors.New("ผลลัพธ์เกินขีดจำกัดสำหรับคำสั่งที่แบ่งหน้าไม่ได้")
+		}
 		return fn(&res[0])
 	}
-	for offset := 0; ; offset += size {
+	for offset := 0; ; {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -538,9 +556,13 @@ func (a *App) queryPages(ctx context.Context, l *live, database, sql string, fn 
 				return err
 			}
 		}
-		if len(r.Rows) < size {
+		if len(r.Rows) < size && !r.More {
 			return nil
 		}
+		if len(r.Rows) == 0 {
+			return errors.New("แบ่งหน้าผลลัพธ์ต่อไม่ได้")
+		}
+		offset += len(r.Rows)
 	}
 }
 
@@ -819,7 +841,10 @@ func (a *App) StartImport(req ImportReq) (string, error) {
 				}
 			}
 			done += len(batch)
-			a.jobs.update(job, func(j *Job) { j.Done = int64(done); j.Message = fmt.Sprintf("%d/%d คำสั่ง", done, len(pieces)) })
+			a.jobs.update(job, func(j *Job) {
+				j.Done = int64(done)
+				j.Message = fmt.Sprintf("%d/%d คำสั่ง", done, len(pieces))
+			})
 			batch, size = batch[:0], 0
 			return nil
 		}

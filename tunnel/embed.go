@@ -3,9 +3,12 @@ package tunnel
 
 import (
 	_ "embed"
+	"encoding/base64"
 	"fmt"
 	"net"
-	"regexp"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -14,27 +17,75 @@ import (
 //go:embed tunnel.php
 var template string
 
-// Options are the settings written into a generated tunnel.php.
-type Options struct {
-	Key        string   `json:"key"`
-	ReadOnly   bool     `json:"readOnly"`
-	SiteConfig bool     `json:"siteConfig"`
-	AllowIPs   []string `json:"allowIps"`
-	ExpireDays int      `json:"expireDays"` // 0 = never
+type Target struct {
+	Driver   string `json:"driver"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	User     string `json:"user"`
+	Database string `json:"dbname"`
+	Path     string `json:"path"`
 }
 
-var (
-	reKey     = regexp.MustCompile(`('key'\s*=>\s*)'[^']*'`)
-	reRO      = regexp.MustCompile(`('readonly'\s*=>\s*)(true|false)`)
-	reSite    = regexp.MustCompile(`('site_config'\s*=>\s*)(true|false)`)
-	reIPs     = regexp.MustCompile(`('allow_ips'\s*=>\s*)array\([^)]*\)`)
-	reExpires = regexp.MustCompile(`('expires'\s*=>\s*)\d+`)
-)
+type Options struct {
+	Key          string   `json:"key"`
+	ExternalKey  bool     `json:"externalKey"`
+	Writable     bool     `json:"writable"`
+	SiteConfig   bool     `json:"siteConfig"`
+	ClientTarget bool     `json:"clientTarget"` // explicitly allow the client to select the target
+	Target       Target   `json:"target"`
+	AllowIPs     []string `json:"allowIps"`
+	ExpireDays   int      `json:"expireDays"`
+}
 
-// Build returns tunnel.php with the options filled in.
+func phpString(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(s) + "'"
+}
+
 func Build(o Options) (string, error) {
-	if len(o.Key) != 44 || strings.ContainsAny(o.Key, "'\\") {
-		return "", fmt.Errorf("กุญแจไม่ถูกต้อง")
+	key, err := base64.StdEncoding.Strict().DecodeString(o.Key)
+	if (!o.ExternalKey || o.Key != "") && (err != nil || len(key) != 32 || base64.StdEncoding.EncodeToString(key) != o.Key) {
+		return "", fmt.Errorf("กุญแจต้องเป็น base64 ของข้อมูล 32 ไบต์")
+	}
+	if o.ExternalKey {
+		o.Key = ""
+	}
+	days := o.ExpireDays
+	if days == 0 {
+		days = 1
+	}
+	if days < 1 || days > 90 {
+		return "", fmt.Errorf("อายุ tunnel ต้องอยู่ระหว่าง 1 ถึง 90 วัน")
+	}
+	if o.SiteConfig && o.ClientTarget {
+		return "", fmt.Errorf("เลือกปลายทางได้เพียงโหมดเดียว")
+	}
+	target := "array()"
+	if !o.SiteConfig && !o.ClientTarget {
+		t := o.Target
+		switch t.Driver {
+		case "sqlite":
+			if strings.TrimSpace(t.Path) == "" || strings.ContainsRune(t.Path, 0) {
+				return "", fmt.Errorf("ระบุไฟล์ SQLite บนเซิร์ฟเวอร์ก่อนสร้าง tunnel")
+			}
+			target = "array('driver' => 'sqlite', 'path' => " + phpString(t.Path) + ")"
+		case "mysql", "pgsql":
+			if t.Host == "" {
+				t.Host = "localhost"
+			}
+			if t.Port == 0 {
+				if t.Driver == "mysql" {
+					t.Port = 3306
+				} else {
+					t.Port = 5432
+				}
+			}
+			if t.Port < 1 || t.Port > 65535 || t.Database == "" || t.User == "" || strings.ContainsAny(t.Database+t.Host, ";\x00\r\n") {
+				return "", fmt.Errorf("ระบุ host, port, ผู้ใช้ และฐานข้อมูลปลายทางให้ครบและถูกต้อง")
+			}
+			target = fmt.Sprintf("array('driver' => %s, 'host' => %s, 'port' => %d, 'user' => %s, 'dbname' => %s)", phpString(t.Driver), phpString(t.Host), t.Port, phpString(t.User), phpString(t.Database))
+		default:
+			return "", fmt.Errorf("เลือกฐานข้อมูลปลายทางก่อนสร้าง tunnel")
+		}
 	}
 	var ips []string
 	for _, ip := range o.AllowIPs {
@@ -43,19 +94,58 @@ func Build(o Options) (string, error) {
 			continue
 		}
 		if _, _, err := net.ParseCIDR(ip); err != nil && net.ParseIP(ip) == nil {
-			return "", fmt.Errorf("IP %q ไม่ถูกต้อง (ใส่ได้ทั้ง 203.0.113.5 และ 198.51.100.0/24)", ip)
+			return "", fmt.Errorf("IP %q ไม่ถูกต้อง", ip)
 		}
-		ips = append(ips, "'"+ip+"'")
+		ips = append(ips, phpString(ip))
 	}
-	var exp int64
-	if o.ExpireDays > 0 {
-		exp = time.Now().Add(time.Duration(o.ExpireDays) * 24 * time.Hour).Unix()
+	return strings.NewReplacer(
+		"/* DBX_KEY */ ''", phpString(o.Key),
+		"/* DBX_EXTERNAL */ false", strconv.FormatBool(o.ExternalKey),
+		"/* DBX_READONLY */ true", strconv.FormatBool(!o.Writable),
+		"/* DBX_SITE */ false", strconv.FormatBool(o.SiteConfig),
+		"/* DBX_CLIENT */ false", strconv.FormatBool(o.ClientTarget),
+		"/* DBX_TARGET */ array()", target,
+		"/* DBX_IPS */ array()", "array("+strings.Join(ips, ", ")+")",
+		"/* DBX_EXPIRES */ 0", strconv.FormatInt(time.Now().AddDate(0, 0, days).Unix(), 10),
+	).Replace(template), nil
+}
+
+// CheckPrivate verifies the mode before any embedded key is written. Some
+// mounted filesystems silently ignore the mode requested by CreateTemp.
+func CheckPrivate(f *os.File) error {
+	// Windows uses the directory ACL.
+	if runtime.GOOS == "windows" {
+		return nil
 	}
-	s := template
-	s = reKey.ReplaceAllString(s, "${1}'"+o.Key+"'")
-	s = reRO.ReplaceAllString(s, "${1}"+strconv.FormatBool(o.ReadOnly))
-	s = reSite.ReplaceAllString(s, "${1}"+strconv.FormatBool(o.SiteConfig))
-	s = reIPs.ReplaceAllString(s, "${1}array("+strings.Join(ips, ", ")+")")
-	s = reExpires.ReplaceAllString(s, "${1}"+strconv.FormatInt(exp, 10))
-	return s, nil
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Mode().IsRegular() && info.Mode().Perm()&0077 != 0 {
+		return fmt.Errorf("ปลายทางไม่รองรับสิทธิ์ไฟล์ส่วนตัว กรุณาเลือกโฟลเดอร์ส่วนตัวหรือใช้ DBX_TUNNEL_KEY บนเซิร์ฟเวอร์")
+	}
+	return nil
+}
+
+// Save replaces even an existing public file with a private file, atomically.
+func Save(path, php string, externalKey bool) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".dbx-tunnel-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if !externalKey {
+		if err := CheckPrivate(f); err != nil {
+			f.Close()
+			return err
+		}
+	}
+	if _, err := f.WriteString(php); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }

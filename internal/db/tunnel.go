@@ -14,7 +14,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -23,14 +25,15 @@ import (
 	"golang.org/x/crypto/chacha20poly1305"
 )
 
-// Tunnel protocol v1 — see docs/PROTOCOL.md.
+// Tunnel protocol v2 — see docs/PROTOCOL.md.
 //
-//	body  = "DBX1" + cipher id ('A' AES-256-GCM | 'X' XChaCha20-Poly1305) + nonce + ciphertext||tag
-//	AAD   = the first five bytes
+//	body  = "DBX2" + cipher id ('A' AES-256-GCM | 'X' XChaCha20-Poly1305) + nonce + ciphertext||tag
+//	AAD   = header + direction (:request or :response)
 //	plain = 'J' + JSON  |  'Z' + zlib(JSON)
 const (
-	tunnelMagic   = "DBX1"
-	TunnelVersion = 1
+	tunnelMagic     = "DBX2"
+	TunnelVersion   = 2
+	tunnelWireLimit = 16 << 20
 )
 
 // TunnelInfo is what tunnel.php reports about its host.
@@ -49,7 +52,15 @@ type TunnelInfo struct {
 	ServerVersion string            `json:"serverVersion"`
 	ConnectError  string            `json:"connectError"`
 	Time          int64             `json:"time"`
-	Cipher        string            `json:"cipher"`
+	ClientIP      string            `json:"clientIP"`
+	Expires       int64             `json:"expires"`
+	TargetMode    string            `json:"targetMode"`
+	Target        struct {
+		Database string `json:"dbname"`
+		Path     string `json:"path"`
+	} `json:"target"`
+	ReplayReady bool   `json:"replayReady"`
+	Cipher      string `json:"cipher"`
 }
 
 type tunnelExecutor struct {
@@ -63,23 +74,41 @@ type tunnelExecutor struct {
 	cancels map[string]context.CancelFunc
 }
 
+func ValidateTunnelURL(cfg ConnConfig) error {
+	u, err := url.Parse(cfg.HTTP.URL)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return errors.New("กรุณาระบุ URL ของไฟล์ tunnel ที่ถูกต้อง")
+	}
+	if cfg.HTTP.Insecure {
+		return errors.New("กรุณาเปิดการตรวจใบรับรอง TLS และเลือก CA ที่เชื่อถือ")
+	}
+	ip := net.ParseIP(u.Hostname())
+	if u.Scheme == "https" || (u.Scheme == "http" && cfg.Env != "prod" && ip.IsLoopback()) {
+		return nil
+	}
+	return errors.New("tunnel ต้องใช้ HTTPS ยกเว้นการทดสอบบน loopback IP")
+}
+
 func newTunnel(cfg ConnConfig, sec Secrets) (*tunnelExecutor, error) {
-	if strings.TrimSpace(cfg.HTTP.URL) == "" {
-		return nil, errors.New("ยังไม่ได้ใส่ URL ของ tunnel")
+	if err := ValidateTunnelURL(cfg); err != nil {
+		return nil, err
 	}
 	key, err := base64.StdEncoding.DecodeString(sec.TunnelKey)
 	if err != nil || len(key) != 32 {
 		return nil, errors.New("กุญแจของ tunnel ไม่ถูกต้อง — สร้างไฟล์ tunnel.php ใหม่จากหน้าการเชื่อมต่อ")
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	if cfg.HTTP.Insecure {
-		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	roots, err := certificatePool(cfg.HTTP.CAFile)
+	if err != nil {
+		return nil, err
 	}
+	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+	tr.DisableCompression = true
 	timeout := time.Duration(cfg.Timeout) * time.Second
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
-	return &tunnelExecutor{cfg: cfg, sec: sec, key: key, client: &http.Client{Transport: tr, Timeout: timeout}, cipher: 'A', cancels: map[string]context.CancelFunc{}}, nil
+	return &tunnelExecutor{cfg: cfg, sec: sec, key: key, client: &http.Client{Transport: tr, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, cancels: map[string]context.CancelFunc{}}, nil
 }
 
 // NewTunnelKey makes a fresh random key, base64 encoded.
@@ -113,7 +142,7 @@ func seal(key []byte, id byte, plain []byte) ([]byte, error) {
 		return nil, err
 	}
 	out := append(head, nonce...)
-	return aead.Seal(out, nonce, plain, head), nil
+	return aead.Seal(out, nonce, plain, []byte(string(head)+":request")), nil
 }
 
 func unseal(key []byte, body []byte) ([]byte, byte, error) {
@@ -143,7 +172,7 @@ func unseal(key []byte, body []byte) ([]byte, byte, error) {
 	if len(body) < 5+ns+aead.Overhead() {
 		return nil, 0, errors.New("short message")
 	}
-	plain, err := aead.Open(nil, body[5:5+ns], body[5+ns:], head)
+	plain, err := aead.Open(nil, body[5:5+ns], body[5+ns:], []byte(string(head)+":response"))
 	return plain, id, err
 }
 
@@ -156,7 +185,18 @@ func frame(js []byte) []byte {
 	w, _ := zlib.NewWriterLevel(&b, zlib.BestSpeed)
 	w.Write(js)
 	w.Close()
+	if b.Len() >= 1+len(js) {
+		return append([]byte{'J'}, js...)
+	}
 	return b.Bytes()
+}
+
+func readTunnelData(r io.Reader) ([]byte, error) {
+	p, err := io.ReadAll(io.LimitReader(r, tunnelWireLimit+1))
+	if len(p) > tunnelWireLimit {
+		return nil, errors.New("ข้อความ tunnel เกิน 16 MiB")
+	}
+	return p, err
 }
 
 func unframe(p []byte) ([]byte, error) {
@@ -172,7 +212,7 @@ func unframe(p []byte) ([]byte, error) {
 			return nil, err
 		}
 		defer r.Close()
-		return io.ReadAll(r)
+		return readTunnelData(r)
 	}
 	return nil, errors.New("unknown frame")
 }
@@ -189,6 +229,8 @@ func snippet(b []byte) string {
 }
 
 type tunnelStatus struct {
+	ID    string `json:"id"`
+	Op    string `json:"op"`
 	OK    bool   `json:"ok"`
 	Code  string `json:"code"`
 	Error string `json:"error"`
@@ -197,16 +239,22 @@ type tunnelStatus struct {
 var errNotFound = errors.New("404")
 
 func (t *tunnelExecutor) post(ctx context.Context, id byte, payload []byte) ([]byte, error) {
+	if len(payload) > tunnelWireLimit-128 {
+		return nil, errors.New("คำขอ tunnel เกิน 16 MiB ให้ลดขนาดชุดข้อมูล")
+	}
 	body, err := seal(t.key, id, frame(payload))
 	if err != nil {
 		return nil, err
+	}
+	if len(body) > tunnelWireLimit {
+		return nil, errors.New("คำขอ tunnel เกิน 16 MiB")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.cfg.HTTP.URL, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("URL ไม่ถูกต้อง: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("User-Agent", "dbx-tunnel/1")
+	req.Header.Set("User-Agent", "dbx-tunnel/2")
 	resp, err := t.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -215,12 +263,15 @@ func (t *tunnelExecutor) post(ctx context.Context, id byte, payload []byte) ([]b
 		return nil, fmt.Errorf("ติดต่อ %s ไม่ได้: %w", t.cfg.HTTP.URL, err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("อ่านคำตอบจาก tunnel ไม่ครบ: %w", err)
-	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, errNotFound
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return nil, errors.New("tunnel ปฏิเสธ HTTP redirect กรุณาใช้ URL ปลายทางโดยตรง")
+	}
+	raw, err := readTunnelData(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("อ่านคำตอบจาก tunnel ไม่ครบ: %w", err)
 	}
 	if !bytes.HasPrefix(raw, []byte(tunnelMagic)) {
 		switch {
@@ -232,8 +283,8 @@ func (t *tunnelExecutor) post(ctx context.Context, id byte, payload []byte) ([]b
 			return nil, fmt.Errorf("คำตอบไม่ใช่ของ tunnel (อาจมี PHP error): %s", snippet(raw))
 		}
 	}
-	plain, _, err := unseal(t.key, raw)
-	if err != nil {
+	plain, responseCipher, err := unseal(t.key, raw)
+	if err != nil || responseCipher != id {
 		return nil, errors.New("ถอดรหัสคำตอบไม่ได้ — กุญแจไม่ตรงกับไฟล์ tunnel.php")
 	}
 	return unframe(plain)
@@ -241,41 +292,62 @@ func (t *tunnelExecutor) post(ctx context.Context, id byte, payload []byte) ([]b
 
 // call sends one request and decodes the reply into out.
 func (t *tunnelExecutor) call(ctx context.Context, req map[string]any, out any) error {
-	idb := make([]byte, 12)
-	rand.Read(idb)
-	req["v"] = TunnelVersion
+	t.mu.Lock()
+	c := t.cipher
+	t.mu.Unlock()
+	if c == 0 {
+		// Negotiate only with a credential-free ping. A failed response to
+		// exec or remove cannot tell us whether that operation took effect.
+		probe := map[string]any{"op": "ping"}
+		c = 'A'
+		err := t.callOnce(ctx, c, probe, nil)
+		if errors.Is(err, errNotFound) {
+			c = 'X'
+			err = t.callOnce(ctx, c, probe, nil)
+		}
+		if err != nil {
+			return tunnelPostError(err)
+		}
+		t.mu.Lock()
+		t.cipher = c
+		t.mu.Unlock()
+	}
+	return tunnelPostError(t.callOnce(ctx, c, req, out))
+}
+
+func tunnelPostError(err error) error {
+	if errors.Is(err, errNotFound) {
+		return errors.New("tunnel ตอบ 404 — ตรวจ URL, IP, กุญแจ, วันหมดอายุ และอัปโหลด tunnel รุ่น 2")
+	}
+	return err
+}
+
+func (t *tunnelExecutor) callOnce(ctx context.Context, c byte, req map[string]any, out any) error {
+	id := make([]byte, 12)
+	rand.Read(id)
+	requestID := hex.EncodeToString(id)
+	req["id"] = requestID
 	req["ts"] = time.Now().Unix()
-	req["id"] = hex.EncodeToString(idb)
+	req["v"] = TunnelVersion
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return err
 	}
-	t.mu.Lock()
-	id := t.cipher
-	t.mu.Unlock()
-	js, err := t.post(ctx, id, payload)
-	if errors.Is(err, errNotFound) && id == 'A' {
-		// Maybe the host lacks openssl; try libsodium before giving up.
-		idb2 := make([]byte, 12)
-		rand.Read(idb2)
-		req["id"] = hex.EncodeToString(idb2)
-		payload, _ = json.Marshal(req)
-		if js2, err2 := t.post(ctx, 'X', payload); err2 == nil {
-			t.mu.Lock()
-			t.cipher = 'X'
-			t.mu.Unlock()
-			js, err = js2, nil
-		}
-	}
-	if errors.Is(err, errNotFound) {
-		return errors.New("tunnel ตอบ 404 — ไม่พบไฟล์ที่ URL นี้ หรือกุญแจไม่ตรง/หมดอายุ/IP ไม่ได้รับอนุญาต")
-	}
+	js, err := t.post(ctx, c, payload)
 	if err != nil {
 		return err
 	}
+	op, _ := req["op"].(string)
+	return decodeTunnelReply(js, requestID, op, out)
+}
+
+func decodeTunnelReply(js []byte, id, op string, out any) error {
 	var st tunnelStatus
 	if err := json.Unmarshal(js, &st); err != nil {
-		return fmt.Errorf("อ่าน JSON จาก tunnel ไม่ได้: %w", err)
+		return err
+	}
+	if st.ID != id || st.Op != op {
+		return errors.New("คำตอบไม่ตรงกับคำขอ tunnel")
 	}
 	if !st.OK {
 		return tunnelError(st)
@@ -328,6 +400,9 @@ func (t *tunnelExecutor) Ping(ctx context.Context, connect bool) (*TunnelInfo, e
 	if err := t.call(ctx, req, &info); err != nil {
 		return nil, err
 	}
+	if info.SiteConfig && info.Site != nil && t.cfg.HTTP.SiteConfig && info.Site["driver"] != map[Driver]string{MySQL: "mysql", Postgres: "pgsql", SQLite: "sqlite"}[t.cfg.Driver] {
+		return nil, errors.New("ชนิดฐานข้อมูลที่เลือกไม่ตรงกับค่าของเว็บไซต์")
+	}
 	t.mu.Lock()
 	info.Cipher = map[byte]string{'A': "AES-256-GCM", 'X': "XChaCha20-Poly1305"}[t.cipher]
 	t.mu.Unlock()
@@ -336,7 +411,14 @@ func (t *tunnelExecutor) Ping(ctx context.Context, connect bool) (*TunnelInfo, e
 
 // Remove asks tunnel.php to delete itself from the host.
 func (t *tunnelExecutor) Remove(ctx context.Context) error {
-	return t.call(ctx, map[string]any{"op": "remove"}, nil)
+	var reply struct{ Removed bool }
+	if err := t.call(ctx, map[string]any{"op": "remove"}, &reply); err != nil {
+		return err
+	}
+	if !reply.Removed {
+		return errors.New("tunnel ยังไม่ยืนยันการลบไฟล์ กรุณาตรวจผ่าน SFTP หรือ File Manager")
+	}
+	return nil
 }
 
 type wireStmt struct {
@@ -359,6 +441,9 @@ func (t *tunnelExecutor) Exec(ctx context.Context, db string, stmts []Stmt, opt 
 		ws[i] = wireStmt{SQL: s.SQL, Params: s.Params, Rows: ReturnsRows(s.SQL, t.cfg.Driver)}
 	}
 	req := map[string]any{"op": "exec", "db": db, "stmts": ws, "tx": opt.Tx, "limit": limit, "maxBytes": maxBytes, "stopOnError": opt.StopOnError, "requireRow": opt.RequireRow}
+	if opt.FullBinary {
+		req["fullBinary"] = true
+	}
 	if c := t.connParams(); c != nil {
 		req["conn"] = c
 	}
@@ -394,7 +479,7 @@ func (t *tunnelExecutor) Exec(ctx context.Context, db string, stmts []Stmt, opt 
 	return resp.Results, nil
 }
 
-func (t *tunnelExecutor) Stateful() bool       { return false }
+func (t *tunnelExecutor) Stateful() bool        { return false }
 func (t *tunnelExecutor) CloseSession(_ string) {}
 
 // Cancel abandons the HTTP request. The host may still finish the statement.

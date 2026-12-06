@@ -11,7 +11,7 @@ const PORTS = { mysql: 3306, postgres: 5432 };
 function blank() {
   return {
     id: '', name: '', group: '', color: '', env: 'dev', readOnly: false,
-    driver: 'mysql', via: 'direct', host: '127.0.0.1', port: 3306, user: 'root', database: '', path: '', sslMode: 'prefer',
+    driver: 'mysql', via: 'direct', host: '127.0.0.1', port: 3306, user: '', database: '', path: '', sslMode: '',
     ssh: { host: '', port: 22, user: '', auth: 'password', keyPath: '', hostKey: '' },
     http: { url: '', insecure: false, siteConfig: false },
     timeout: 0,
@@ -92,8 +92,7 @@ export function connectionDialog(existing) {
 
     form.append(...row('ชนิดฐานข้อมูล', seg([['mysql', 'MySQL / MariaDB'], ['postgres', 'PostgreSQL'], ['sqlite', 'SQLite']], f.driver, (v) => {
       if (PORTS[f.driver] === f.port || !f.port) f.port = PORTS[v] || 0;
-      if (v === 'postgres' && f.user === 'root') f.user = 'postgres';
-      if (v === 'mysql' && f.user === 'postgres') f.user = 'root';
+      f.sslMode = '';
       f.driver = v;
       render();
     })));
@@ -110,8 +109,8 @@ export function connectionDialog(existing) {
       keyRow.append(h('button.btn.line', { type: 'button', on: { click: () => tunnelWizard() } }, icon('file'), 'สร้างไฟล์ tunnel.php…'));
       form.append(...row('กุญแจ', keyRow));
       form.append(hint('ยังไม่มีไฟล์? กด “สร้างไฟล์ tunnel.php” แล้วอัปโหลดไปไว้ในเว็บของคุณ'));
-      form.append(h('span'), h('div.row', chk('ใช้ค่าเชื่อมต่อฐานข้อมูลของเว็บ', f.http.siteConfig, (v) => { f.http.siteConfig = v; render(); }, 'อ่านจาก settings/database.php (Kotchasan), wp-config.php (WordPress) หรือ .env (Laravel)'),
-        chk('ยอมรับใบรับรอง HTTPS ที่ลงนามเอง', f.http.insecure, (v) => { f.http.insecure = v; })));
+      form.append(h('span'), chk('ใช้ค่าเชื่อมต่อฐานข้อมูลของเว็บ', f.http.siteConfig, (v) => { f.http.siteConfig = v; render(); }, 'อ่านจาก settings/database.php (Kotchasan), wp-config.php (WordPress) หรือ .env (Laravel)'));
+      form.append(...row('ไฟล์ CA ของเว็บ', text('http.caFile', { placeholder: 'เว้นว่างเพื่อใช้ CA ของระบบ', mono: true })));
     }
 
     if (f.via === 'ssh') {
@@ -150,8 +149,12 @@ export function connectionDialog(existing) {
       form.append(...row('ผู้ใช้', text('user')));
       form.append(...row('รหัสผ่าน', secret('password')));
       form.append(...row('ฐานข้อมูล', text('database', { placeholder: 'ไม่บังคับ — เว้นว่างเพื่อเห็นทุกฐานข้อมูล' })));
-      if (f.driver === 'postgres' && !http) {
-        form.append(...row('SSL', select([['disable', 'ไม่ใช้'], ['prefer', 'ใช้ถ้ามี'], ['require', 'บังคับใช้']], f.sslMode || 'prefer', (v) => { f.sslMode = v; })));
+      if (!http) {
+        const modes = [['', 'อัตโนมัติ'], ['verify-full', 'TLS ตรวจ CA และชื่อเครื่อง'], ['disable', 'ไม่ใช้ TLS']];
+        if (f.driver === 'postgres') modes.push(['prefer', 'ใช้ TLS ถ้ามี'], ['require', 'บังคับ TLS']);
+        if (f.env === 'prod' && f.via === 'direct') form.append(hint('ใช้งานจริงผ่าน TCP จะตรวจ CA และชื่อเครื่องเสมอ'));
+        else form.append(...row('TLS', select(modes, modes.some(([v]) => v === f.sslMode) ? f.sslMode : '', (v) => { f.sslMode = v; })));
+        form.append(...row('ไฟล์ CA', text('caFile', { placeholder: 'เว้นว่างเพื่อใช้ CA ของระบบ', mono: true })));
       }
     }
 
@@ -164,8 +167,9 @@ export function connectionDialog(existing) {
       sw.append(b);
     }
     form.append(...row('สี', sw));
-    form.append(...row('ใช้กับ', seg([['dev', 'พัฒนา'], ['test', 'ทดสอบ'], ['prod', 'ใช้งานจริง']], f.env || 'dev', (v) => { f.env = v; if (v === 'prod' && !f.color) { f.color = '#dc2626'; render(); } })));
+    form.append(...row('ใช้กับ', seg([['dev', 'พัฒนา'], ['test', 'ทดสอบ'], ['prod', 'ใช้งานจริง']], f.env || 'dev', (v) => { f.env = v; if (v === 'prod' && !f.color) f.color = '#dc2626'; render(); })));
     form.append(hint('“ใช้งานจริง” จะถามยืนยันก่อนแก้ไขข้อมูลหรือโครงสร้างทุกครั้ง'));
+    form.append(...row('ประวัติ SQL', select([['', 'อัตโนมัติ (ปิดเมื่อใช้งานจริง)'], ['off', 'ปิด'], ['on', 'บันทึก']], f.historyMode || '', (v) => { f.historyMode = v; })));
     const grp = text('group', { placeholder: 'ไม่บังคับ เช่น ลูกค้า A' });
     grp.setAttribute('list', 'dbx-groups');
     form.append(...row('กลุ่ม', grp, h('datalist', { id: 'dbx-groups' }, groups.map((g) => h('option', { value: g })))));
@@ -194,6 +198,7 @@ export function connectionDialog(existing) {
     c.port = Number(c.port) || 0;
     c.ssh.port = Number(c.ssh.port) || 22;
     c.http.url = c.http.url.trim();
+    c.http.insecure = false;
     c.host = c.host.trim();
     return c;
   }
@@ -213,6 +218,11 @@ export function connectionDialog(existing) {
         box.append(h('div', { style: { fontSize: '12px', marginTop: '4px' } }, 'ลายนิ้วมือเครื่อง SSH (จะจำไว้เพื่อป้องกันการปลอมเครื่อง): ', h('span.mono', r.hostKey)));
       }
       if (r.tunnel) box.append(h('div', { style: { fontSize: '12px', marginTop: '4px' } }, `tunnel: PHP ${r.tunnel.php} · ${r.tunnel.server || ''} · ไดรเวอร์ ${(r.tunnel.drivers || []).join(', ')}${r.tunnel.readonly ? ' · อ่านอย่างเดียว' : ''}`));
+      if (r.tunnel) {
+        const t = r.tunnel;
+        const destination = t.targetMode === 'client' ? 'เลือกจากแอป' : (t.target?.path || t.target?.dbname || t.site?.dbname || '');
+        box.append(h('div', 'ปลายทาง ' + destination + ' · IP ที่โฮสต์เห็น ' + t.clientIP + ' · หมดอายุ ' + new Date(t.expires * 1000).toLocaleString('th-TH') + (t.replayReady ? ' · ระบบกันคำขอซ้ำพร้อม' : '')));
+      }
       result.append(box);
     } catch (e) {
       status.className = 'err';
@@ -247,37 +257,50 @@ export function connectionDialog(existing) {
       if (!ok) return;
       key = await call('NewTunnelKey');
     }
-    const opts = { key, readOnly: f.readOnly, siteConfig: f.http.siteConfig, allowIps: [], expireDays: 0 };
+    const target = {
+      driver: f.driver === 'postgres' ? 'pgsql' : f.driver,
+      host: f.host.trim() || 'localhost',
+      port: Number(f.port) || 0,
+      dbname: f.database,
+      user: f.user,
+      path: f.path,
+    };
+    const opts = { key, siteConfig: f.http.siteConfig, target };
+    let generated;
     const fname = 'dbx-' + Math.random().toString(16).slice(2, 10) + '.php';
     const ips = h('input.inp', { placeholder: 'เว้นว่าง = ทุก IP  หรือ เช่น 203.0.113.5, 198.51.100.0/24', spellcheck: false });
-    const exp = select([['0', 'ไม่หมดอายุ'], ['1', '1 วัน'], ['7', '7 วัน'], ['30', '30 วัน'], ['90', '90 วัน']], '0');
-    const ro = chk('อ่านอย่างเดียว (รันได้แค่ SELECT / SHOW)', opts.readOnly);
+    const exp = select([['1', '1 วัน'], ['7', '7 วัน'], ['30', '30 วัน'], ['90', '90 วัน']], '1');
+    const ro = chk('อ่านอย่างเดียว', true);
     const site = chk('ใช้ค่าเชื่อมต่อฐานข้อมูลของเว็บ (Kotchasan / WordPress / Laravel)', opts.siteConfig);
+    const external = chk('อ่านกุญแจจาก DBX_TUNNEL_KEY บนเซิร์ฟเวอร์', false);
+    const envKey = h('button.btn', { type: 'button', on: { click: async () => { await copyText(key); toast('คัดลอกค่าสำหรับ DBX_TUNNEL_KEY แล้ว'); } } }, 'คัดลอกกุญแจสำหรับตั้งบนเซิร์ฟเวอร์');
     const collect = () => {
-      opts.readOnly = ro.input.checked;
+      opts.externalKey = external.input.checked;
+      opts.writable = !ro.input.checked;
       opts.siteConfig = site.input.checked;
       opts.allowIps = ips.value.split(/[\s,]+/).filter(Boolean);
       opts.expireDays = Number(exp.value);
       return opts;
     };
     const steps = h('ol', { style: { margin: '0', paddingLeft: '20px', lineHeight: '1.8' } },
-      h('li', 'กด “บันทึกไฟล์” (ชื่อไฟล์สุ่มให้เดาได้ยาก: ', h('span.mono', fname), ')'),
-      h('li', 'อัปโหลดไฟล์ไปไว้ในเว็บ เช่น ผ่าน FTP หรือ File Manager ของโฮสติ้ง'),
+      h('li', 'บันทึกไฟล์ ', h('span.mono', fname), ' สำหรับฐานข้อมูลที่ระบุในการเชื่อมต่อนี้'),
+      h('li', 'อัปโหลดไฟล์ไปไว้ในเว็บ เช่น ผ่าน SFTP หรือ HTTPS File Manager ของโฮสติ้ง'),
       h('li', 'ใส่ URL ของไฟล์นั้นในช่อง “URL ของไฟล์” แล้วกด “ทดสอบการเชื่อมต่อ”'));
     const wm = modal({
       title: 'สร้างไฟล์ tunnel.php', icon: 'globe', wide: true,
       body: h('div.col',
         h('div.box', steps),
-        h('div.form', h('label', 'ตัวเลือก'), h('div.col', ro, site), h('label', 'จำกัด IP'), ips, h('label', 'หมดอายุ'), exp),
+        h('div.form', h('label', 'ตัวเลือก'), h('div.col', ro, site, external, envKey), h('label', 'จำกัด IP'), ips, h('label', 'หมดอายุ'), exp),
         h('div.muted', { style: { fontSize: '12px' } }, 'ไฟล์นี้ต้องใช้กุญแจทุกครั้ง ข้อมูลเข้ารหัสแบบ AES-256-GCM/XChaCha20 ใครไม่มีกุญแจจะเห็นเป็นหน้า 404 · ใช้งานเสร็จแล้วลบไฟล์ได้จากเมนูของการเชื่อมต่อ')),
       buttons: [
-        { text: 'คัดลอกโค้ด', icon: 'copy', close: false, onClick: async () => { await copyText(await call('BuildTunnel', collect())); toast('คัดลอกโค้ด PHP แล้ว'); return false; } },
+        { text: 'คัดลอกโค้ด', icon: 'copy', close: false, onClick: async () => { await copyText(await call('BuildTunnel', collect())); generated = { ...opts }; toast('คัดลอกโค้ด PHP แล้ว'); return false; } },
         { text: 'ปิด' },
         {
           text: 'บันทึกไฟล์…', icon: 'save', cls: 'primary', primary: true,
           onClick: async () => {
             const p = await call('SaveTunnel', collect(), fname);
             if (!p) return false;
+            generated = { ...opts };
             toast('บันทึกที่ ' + p, 'ok');
             return true;
           },
@@ -285,11 +308,11 @@ export function connectionDialog(existing) {
       ],
     });
     await wm.done;
-    // The key now belongs to this connection, whichever button was used.
-    sec.tunnelKey = opts.key;
+    if (!generated) return;
+    sec.tunnelKey = generated.key;
     has.tunnelKey = false;
-    f.readOnly = opts.readOnly || f.readOnly;
-    f.http.siteConfig = opts.siteConfig;
+    f.readOnly = !generated.writable || f.readOnly;
+    f.http.siteConfig = generated.siteConfig;
     if (!f.http.url) f.http.url = 'https://';
     render();
   }

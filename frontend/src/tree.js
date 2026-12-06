@@ -3,9 +3,9 @@
 // the DOM, so a database with thousands of tables stays quick.
 import { h, clear, on, emit, debounce } from './util.js';
 import { icon, kindIco } from './icons.js';
-import { menu } from './ui.js';
+import { menu, seg } from './ui.js';
 import { call, copyText } from './api.js';
-import { state, conn, live, connect, isConnecting, systemDatabases } from './state.js';
+import { state, conn, live, connect, isConnecting, systemDatabases, setting, saveSetting } from './state.js';
 import * as act from './actions.js';
 
 const RH = 26;
@@ -26,20 +26,38 @@ const errors = new Map(); // key -> message
 const objects = new Map(); // conn SEP db -> {loading, list}
 let selKey = null;
 let filter = '';
+// The search box looks for tables (and other objects) or for databases.
+// Searching databases leaves their contents unfiltered, so a database found
+// that way opens like any other.
+let mode = 'obj'; // obj | db
 let rows = [];
 let treeEl, innerEl;
 
 const k = (...p) => p.join(SEP);
 
 export function initTree(side) {
-  const inp = h('input.inp', { type: 'search', placeholder: 'ค้นหาตาราง… (Ctrl+F)', spellcheck: false });
+  mode = setting('treeSearch', 'obj') === 'db' ? 'db' : 'obj';
+  const ph = () => (mode === 'db' ? 'ค้นหาฐานข้อมูล…' : 'ค้นหาตาราง…') + ' (Ctrl+F)';
+  const inp = h('input.inp', { type: 'search', placeholder: ph(), spellcheck: false });
   inp.addEventListener('input', debounce(() => { filter = inp.value.trim().toLowerCase(); render(); }, 120));
   inp.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); treeEl.focus(); if (rows.length) select(rows[0].key); }
     if (e.key === 'Escape') { inp.value = ''; filter = ''; render(); treeEl.focus(); }
   });
-  side.append(h('div.side-head', inp,
-    h('button.btn.icon.line', { title: 'การเชื่อมต่อใหม่', on: { click: () => act.newConnection() } }, icon('plus'))));
+  const setMode = (v) => {
+    mode = v;
+    modeSeg.set(v);
+    saveSetting('treeSearch', v);
+    inp.placeholder = ph();
+    render();
+    inp.focus();
+  };
+  const modeSeg = seg([['obj', 'ตาราง'], ['db', 'ฐานข้อมูล']], mode, setMode);
+  modeSeg.classList.add('small');
+  modeSeg.title = 'ค้นหาอะไร — กด Ctrl+F ซ้ำในช่องค้นหาเพื่อสลับ';
+  side.append(h('div.side-head',
+    h('div.row', inp, h('button.btn.icon.line', { title: 'การเชื่อมต่อใหม่', on: { click: () => act.newConnection() } }, icon('plus'))),
+    modeSeg));
   treeEl = h('div.tree', { tabindex: 0 });
   innerEl = h('div', { style: { position: 'relative' } });
   treeEl.append(innerEl);
@@ -54,6 +72,7 @@ export function initTree(side) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !e.defaultPrevented && !document.querySelector('.overlay')) {
       if (document.activeElement && document.activeElement.closest('.cm-editor')) return;
       e.preventDefault();
+      if (document.activeElement === inp) return setMode(mode === 'obj' ? 'db' : 'obj');
       inp.focus();
       inp.select();
     }
@@ -143,21 +162,29 @@ export function expandDB(id, db) {
   render();
 }
 
-// ---- flatten ----
-
-function match(name) {
-  return !filter || name.toLowerCase().includes(filter);
+/** Loads the object lists of several databases, three at a time, so the table search reaches them. */
+async function loadMany(id, dbs) {
+  let i = 0;
+  const worker = async () => {
+    while (i < dbs.length) await loadObjects(id, dbs[i++]);
+  };
+  await Promise.all([worker(), worker(), worker()]);
 }
 
-function groupRows(out, c, db, schema, list, depth) {
+// ---- flatten ----
+
+const has = (name, f) => !f || name.toLowerCase().includes(f);
+
+// f filters object names; '' shows everything.
+function groupRows(out, c, db, schema, list, depth, f) {
   for (const [kind, label] of GROUPS) {
     const items = list.filter((o) => o.kind === kind && (c.driver !== 'postgres' || o.schema === schema));
     if (!items.length) continue;
-    const shown = items.filter((o) => match(o.name));
-    if (filter && !shown.length) continue;
+    const shown = items.filter((o) => has(o.name, f));
+    if (f && !shown.length) continue;
     const gk = k('g', c.id, db, schema, kind);
-    const isOpen = !!filter || opened.has(gk);
-    out.push({ key: gk, depth, type: 'group', label, ico: ['folder', ''], count: filter ? shown.length + '/' + items.length : items.length, open: isOpen, conn: c.id, db, schema, kind });
+    const isOpen = !!f || opened.has(gk);
+    out.push({ key: gk, depth, type: 'group', label, ico: ['folder', ''], count: f ? shown.length + '/' + items.length : items.length, open: isOpen, conn: c.id, db, schema, kind });
     if (!isOpen) continue;
     for (const o of shown) {
       out.push({ key: k('o', c.id, db, o.schema || '', kind, o.name, o.ident || o.args || ''), depth: depth + 1, type: 'obj', label: o.name, sub: o.args !== undefined && (kind === 'function' || kind === 'procedure') ? '(' + o.args + ')' : o.table ? o.table : '', ico: kind, open: null, conn: c.id, db, schema: o.schema || '', obj: o, tip: o.comment });
@@ -165,8 +192,8 @@ function groupRows(out, c, db, schema, list, depth) {
   }
 }
 
-function hasMatch(list, c, schema) {
-  return list.some((o) => o.kind !== 'schema' && (schema === undefined || o.schema === schema) && match(o.name));
+function hasMatch(list, f, schema) {
+  return list.some((o) => o.kind !== 'schema' && (schema === undefined || o.schema === schema) && has(o.name, f));
 }
 
 function flatten() {
@@ -174,25 +201,39 @@ function flatten() {
   let lastGroup = null;
   const groups = new Set(state.conns.map((c) => c.group || ''));
   const useGroups = groups.size > 1 || (groups.size === 1 && !groups.has(''));
+  const fo = mode === 'obj' ? filter : ''; // filter on object names
+  let offline = 0;
   for (const c of state.conns) {
     const depth0 = useGroups ? 1 : 0;
     const l = live(c.id);
     const ck = k('c', c.id);
     const cOpen = opened.has(ck);
+    // Searching databases: a connection whose own name matches shows all of its databases.
+    const cHit = mode === 'db' && !!filter && has(c.name, filter);
+    const fd = mode === 'db' && !cHit ? filter : ''; // filter on database names
+    const forced = !!(fo || fd);
     let sub = [];
-    if (cOpen || filter) {
+    if (cOpen || forced) {
       if (errors.has(ck) && cOpen) sub.push({ key: ck + SEP + 'err', depth: depth0 + 1, type: 'msg', label: errors.get(ck) });
       if (l) {
         const sys = systemDatabases[c.driver] || [];
         const dbs = [...(l.databases || [])].sort((a, b) => (sys.includes(a) ? 1 : 0) - (sys.includes(b) ? 1 : 0));
+        const unsearched = [];
         for (const db of dbs) {
           const dk = k('d', c.id, db);
           const ob = objects.get(k(c.id, db));
           const list = ob && ob.list;
-          const dbMatch = match(db);
-          const childMatch = filter && list ? hasMatch(list, c) : false;
-          if (filter && !dbMatch && !childMatch) continue;
-          const dOpen = opened.has(dk) || (filter && childMatch);
+          if (fd && !has(db, fd)) continue;
+          let dOpen = opened.has(dk);
+          if (fo) {
+            if (!list) {
+              if (ob && ob.loading) sub.push({ key: dk, depth: depth0 + 1, type: 'db', label: db, ico: 'database', open: false, spin: true, conn: c.id, db, sys: sys.includes(db) });
+              else if (!sys.includes(db)) unsearched.push(db);
+              continue;
+            }
+            if (!hasMatch(list, fo)) continue;
+            dOpen = true;
+          }
           sub.push({ key: dk, depth: depth0 + 1, type: 'db', label: db, ico: 'database', open: dOpen, spin: ob && !!ob.loading, conn: c.id, db, sys: sys.includes(db) });
           if (!dOpen) continue;
           if (errors.has(dk)) sub.push({ key: dk + SEP + 'err', depth: depth0 + 2, type: 'msg', label: errors.get(dk) });
@@ -200,27 +241,31 @@ function flatten() {
           if (c.driver === 'postgres') {
             for (const s of list.filter((o) => o.kind === 'schema')) {
               const sk = k('s', c.id, db, s.name);
-              const sMatch = filter ? hasMatch(list, c, s.name) : true;
-              if (!sMatch) continue;
-              const sOpen = opened.has(sk) || !!filter;
+              if (fo && !hasMatch(list, fo, s.name)) continue;
+              const sOpen = opened.has(sk) || !!fo;
               const n = list.filter((o) => o.schema === s.name && o.kind !== 'schema').length;
               sub.push({ key: sk, depth: depth0 + 2, type: 'schema', label: s.name, ico: 'schema', open: sOpen, count: n || '', conn: c.id, db, schema: s.name });
-              if (sOpen) groupRows(sub, c, db, s.name, list, depth0 + 3);
+              if (sOpen) groupRows(sub, c, db, s.name, list, depth0 + 3, fo);
             }
-          } else groupRows(sub, c, db, '', list, depth0 + 2);
+          } else groupRows(sub, c, db, '', list, depth0 + 2, fo);
         }
-      }
+        if (fo && unsearched.length) {
+          sub.push({ key: ck + SEP + 'more', depth: depth0 + 1, type: 'more', label: `ค้นในอีก ${unsearched.length} ฐานข้อมูลที่ยังไม่ได้เปิด`, conn: c.id, dbs: unsearched });
+        }
+      } else if (filter && !cHit) offline++;
     }
-    if (filter && !match(c.name) && !sub.some((r) => r.type === 'obj' || r.type === 'db')) continue;
+    if (filter && !cHit && !sub.some((r) => r.type === 'obj' || r.type === 'db' || r.type === 'more')) continue;
     if (useGroups && (c.group || '') !== lastGroup) {
       lastGroup = c.group || '';
       const fk = k('f', lastGroup);
       out.push({ key: fk, depth: 0, type: 'folder', label: lastGroup || 'ไม่มีกลุ่ม', ico: ['folder', ''], open: !opened.has(fk + SEP + 'closed') });
     }
     if (useGroups && opened.has(k('f', c.group || '') + SEP + 'closed')) continue;
-    out.push({ key: ck, depth: depth0, type: 'conn', label: c.name, open: cOpen || (filter && sub.length > 0), conn: c.id, spin: isConnecting(c.id), c, on: !!l });
-    if (cOpen || filter) out.push(...sub);
+    const showSub = cOpen || (forced && sub.length > 0);
+    out.push({ key: ck, depth: depth0, type: 'conn', label: c.name, open: showSub, conn: c.id, spin: isConnecting(c.id), c, on: !!l });
+    if (showSub) out.push(...sub);
   }
+  if (offline) out.push({ key: 'note' + SEP + 'offline', depth: 0, type: 'note', label: `ไม่ได้ค้นใน ${offline} การเชื่อมต่อที่ยังไม่ได้เชื่อมต่อ` });
   return out;
 }
 
@@ -243,6 +288,11 @@ function paint(force) {
   if (!force && key === paintKey) return;
   paintKey = key;
   clear(innerEl);
+  if (filter && rows.every((r) => r.type === 'note')) {
+    innerEl.append(h('div.empty', h('div', 'ไม่พบ' + (mode === 'db' ? 'ฐานข้อมูล' : 'ตาราง') + ' “' + filter + '”'),
+      ...rows.map((r) => h('div.muted', { style: { fontSize: '12px', marginTop: '6px' } }, r.label))));
+    return;
+  }
   if (!rows.length) {
     innerEl.append(h('div.empty', filter ? 'ไม่พบ “' + filter + '”' : h('div.col', { style: { alignItems: 'center' } },
       h('div', 'ยังไม่มีการเชื่อมต่อ'),
@@ -252,8 +302,8 @@ function paint(force) {
   for (let i = r0; i < r1; i++) innerEl.append(rowEl(rows[i], i));
 }
 
-function highlight(label) {
-  if (!filter) return label;
+function highlight(label, r) {
+  if (!filter || !(mode === 'obj' ? r.type === 'obj' : r.type === 'db' || r.type === 'conn')) return label;
   const i = label.toLowerCase().indexOf(filter);
   if (i < 0) return label;
   return [label.slice(0, i), h('mark', label.slice(i, i + filter.length)), label.slice(i + filter.length)];
@@ -265,6 +315,10 @@ function rowEl(r, i) {
   if (r.type === 'msg') {
     return h('div.tn', { style: { ...style, height: 'auto', whiteSpace: 'normal' }, 'data-i': i, title: r.label }, h('span.tw'), h('span.lbl.err', { style: { fontSize: '12px' } }, r.label));
   }
+  if (r.type === 'more' || r.type === 'note') {
+    return h('div.tn.' + r.type + (r.key === selKey ? '.sel' : ''), { style, 'data-i': i, title: r.type === 'more' ? 'คลิกเพื่อโหลดรายการตารางของฐานข้อมูลเหล่านี้แล้วค้นต่อ' : r.label },
+      h('span.tw'), icon(r.type === 'more' ? 'search' : 'info', 'muted'), h('span.lbl', r.label));
+  }
   const tw = h('span.tw', r.open === null ? null : icon('chevron'));
   let ico;
   if (r.type === 'conn') ico = h('span.dot' + (r.on ? '.on' : ''), { style: r.c.color ? { '--c': r.c.color } : {} });
@@ -272,7 +326,7 @@ function rowEl(r, i) {
   else ico = kindIco(r.ico);
   const el = h('div.tn' + (r.open ? '.open' : '') + (r.key === selKey ? '.sel' : '') + (r.sys ? '.sys' : ''), { style, 'data-i': i, title: r.tip || (r.type === 'conn' ? connTip(r.c) : r.label) },
     tw, r.spin ? h('span.spin') : ico,
-    h('span.lbl', highlight(r.label), r.sub ? h('span.muted', { style: { fontSize: '11px' } }, ' ' + r.sub) : null),
+    h('span.lbl', highlight(r.label, r), r.sub ? h('span.muted', { style: { fontSize: '11px' } }, ' ' + r.sub) : null),
     r.type === 'conn' && r.c.env === 'prod' ? h('span.env.prod', 'PROD') : null,
     r.type === 'conn' && r.c.env === 'test' ? h('span.env.test', 'TEST') : null,
     r.type === 'conn' && r.c.readOnly ? icon('shield', 'muted') : null,
@@ -345,6 +399,11 @@ function toggle(r) {
 }
 
 function activate(r) {
+  if (r.type === 'more') {
+    loadMany(r.conn, r.dbs);
+    return;
+  }
+  if (r.type === 'note') return;
   if (r.type === 'obj') {
     const o = r.obj;
     if (o.kind === 'table' || o.kind === 'view' || o.kind === 'matview') act.openData({ conn: r.conn, db: r.db, schema: o.schema || '', name: o.name, kind: o.kind });
@@ -355,6 +414,10 @@ function activate(r) {
 function onMouse(e) {
   const r = rowAt(e.target);
   if (!r || r.type === 'msg') return;
+  if (r.type === 'more' || r.type === 'note') {
+    if (e.button === 0) activate(r);
+    return;
+  }
   if (e.button === 0 && e.target.closest('.tw')) {
     e.preventDefault();
     select(r.key);
@@ -367,7 +430,7 @@ function onMouse(e) {
 
 function onDbl(e) {
   const r = rowAt(e.target);
-  if (!r || r.type === 'msg' || e.target.closest('.tw')) return;
+  if (!r || r.type === 'msg' || r.type === 'more' || r.type === 'note' || e.target.closest('.tw')) return;
   activate(r);
 }
 
@@ -428,7 +491,7 @@ function showMenu(r, x, y) {
   const l = c && live(c.id);
   const ro = c && c.readOnly;
   let items = [];
-  if (r.type === 'folder') return;
+  if (r.type === 'folder' || r.type === 'more' || r.type === 'note' || r.type === 'msg') return;
   if (r.type === 'conn') {
     items = [
       l ? { label: 'ตัดการเชื่อมต่อ', icon: 'unplug', action: () => act.disconnectConn(c.id) } : { label: 'เชื่อมต่อ', icon: 'plug', action: () => expandConn(c.id) },
@@ -452,6 +515,7 @@ function showMenu(r, x, y) {
       '-',
       { label: 'นำเข้าไฟล์ SQL / CSV…', icon: 'upload', disabled: ro, action: () => act.importInto({ conn: r.conn, db: r.db }) },
       { label: 'สำรองฐานข้อมูล (dump)…', icon: 'archive', action: () => act.dumpDatabase({ conn: r.conn, db: r.db }) },
+      { label: 'โอน/สำเนาไปยังที่อื่น…', icon: 'transfer', action: () => act.transferData({ conn: r.conn, db: r.db }) },
       '-',
       { label: 'รีเฟรช', icon: 'refresh', key: 'F5', action: () => loadObjects(r.conn, r.db, true) },
       { label: 'คัดลอกชื่อ', icon: 'copy', action: () => copyText(r.db) },
@@ -485,6 +549,7 @@ function showMenu(r, x, y) {
       isTable || isView ? { label: 'ส่งออกข้อมูล…', icon: 'download', action: () => act.exportTable({ ...ctx, table: o.name }) } : null,
       isTable ? { label: 'นำเข้า CSV เข้าตารางนี้…', icon: 'upload', disabled: ro, action: () => act.importInto({ conn: r.conn, db: r.db, schema: o.schema || '', table: o.name, format: 'csv' }) } : null,
       isTable || isView ? { label: 'สำรองเฉพาะตารางนี้…', icon: 'archive', action: () => act.dumpDatabase({ conn: r.conn, db: r.db, objects: [o] }) } : null,
+      isTable ? { label: 'โอนตารางนี้ไปยังที่อื่น…', icon: 'transfer', action: () => act.transferData({ conn: r.conn, db: r.db, objects: [o] }) } : null,
       '-',
       { label: 'คัดลอกชื่อ', icon: 'copy', action: () => copyText(o.name) },
       isTable || isView || o.kind === 'sequence' ? { label: 'เปลี่ยนชื่อ…', icon: 'edit', disabled: ro, action: () => act.renameObject(r.conn, r.db, o) } : null,

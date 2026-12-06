@@ -43,7 +43,7 @@ func itTargets(t *testing.T) []target {
 	}
 	dir := t.TempDir()
 	key := NewTunnelKey()
-	php, err := tunnel.Build(tunnel.Options{Key: key})
+	php, err := tunnel.Build(tunnel.Options{Writable: true, ClientTarget: true, Key: key})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +52,7 @@ func itTargets(t *testing.T) []target {
 	addr := l.Addr().String()
 	l.Close()
 	cmd := exec.Command("php", "-S", addr, "-t", dir)
+	cmd.Env = append(os.Environ(), "DBX_REPLAY_DIR="+t.TempDir())
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -303,6 +304,21 @@ func suite(t *testing.T, tg target) {
 		t.Fatalf("view ddl names its database: %s", vddl)
 	}
 	runPlan(t, ctx, ex, db, Plan{Body: []string{"DROP VIEW " + vname}})
+	if d.Driver() == Postgres {
+		// A dumped serial column must recreate its sequence, which the dump does not carry.
+		runPlan(t, ctx, ex, db, Plan{Body: []string{"CREATE TABLE ser_t (id serial PRIMARY KEY, v text)"}})
+		st, err := d.TableInfo(ctx, ex, db, "public", "ser_t")
+		must(t, err)
+		create, _, err := d.DumpTable(ctx, ex, db, st)
+		must(t, err)
+		runPlan(t, ctx, ex, db, Plan{Body: append([]string{"DROP TABLE ser_t"}, append(create, "INSERT INTO ser_t (v) VALUES ('a')")...)})
+		r, err := Query(ctx, ex, db, "SELECT id FROM ser_t")
+		must(t, err)
+		if Str(r.Rows[0][0]) != "1" {
+			t.Fatalf("serial after restore: %v", r.Rows)
+		}
+		runPlan(t, ctx, ex, db, Plan{Body: []string{"DROP TABLE ser_t"}})
+	}
 	comp, err := d.Completion(ctx, ex, db)
 	must(t, err)
 	if len(comp["items"]) != 6 {

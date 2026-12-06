@@ -73,6 +73,13 @@ func NormalizeCell(v any, dbType string) (any, int) {
 	}
 }
 
+// Truncated reports whether a cell is a binary value that was left out for
+// being larger than MaxInlineBinary.
+func Truncated(v any) bool {
+	b, ok := v.(Bin)
+	return ok && b.B == "" && b.N > 0
+}
+
 // MakeBin wraps bytes for the UI.
 func MakeBin(b []byte) Bin {
 	if len(b) > MaxInlineBinary {

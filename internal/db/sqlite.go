@@ -553,7 +553,7 @@ func (s *sqliteDialect) CreateTable(db string, d TableDesign) (Plan, error) {
 	return Plan{Body: st, Tx: true}, nil
 }
 
-func (s *sqliteDialect) ConnIDSQL() string        { return "" }
+func (s *sqliteDialect) ConnIDSQL() string         { return "" }
 func (s *sqliteDialect) CancelSQL(_ string) string { return "" }
 func (s *sqliteDialect) DumpHeader() []string      { return []string{"PRAGMA foreign_keys = OFF"} }
 func (s *sqliteDialect) DumpFooter() []string      { return []string{"PRAGMA foreign_keys = ON"} }

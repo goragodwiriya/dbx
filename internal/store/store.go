@@ -379,3 +379,20 @@ func (s *Store) History(conn, q string, limit int) []HistoryItem {
 	}
 	return out
 }
+
+func (s *Store) ClearHistory(conn string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadHistory()
+	var keep []HistoryItem
+	for _, item := range s.history {
+		if item.Conn != conn {
+			keep = append(keep, item)
+		}
+	}
+	if err := writeJSON(filepath.Join(s.dir, "history.json"), keep); err != nil {
+		return err
+	}
+	s.history = keep
+	return nil
+}

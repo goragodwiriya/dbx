@@ -218,7 +218,7 @@ func quoteWith(id string, q byte) string {
 	return s + strings.ReplaceAll(id, s, s+s) + s
 }
 
-// stdLit writes an ANSI string literal ('' doubles a quote).
+// stdLit writes an ANSI string literal (” doubles a quote).
 func stdLit(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }

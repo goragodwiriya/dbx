@@ -27,23 +27,25 @@ const (
 // ConnConfig is one saved connection. Secrets live in Secrets, never here,
 // so this struct can be written to disk and shown to the UI as-is.
 type ConnConfig struct {
-	ID       string     `json:"id"`
-	Name     string     `json:"name"`
-	Group    string     `json:"group"`
-	Color    string     `json:"color"`
-	Env      string     `json:"env"` // dev | test | prod
-	ReadOnly bool       `json:"readOnly"`
-	Driver   Driver     `json:"driver"`
-	Via      string     `json:"via"`
-	Host     string     `json:"host"`
-	Port     int        `json:"port"`
-	User     string     `json:"user"`
-	Database string     `json:"database"` // optional default database
-	Path     string     `json:"path"`     // SQLite file
-	SSLMode  string     `json:"sslMode"`  // PostgreSQL: disable | prefer | require
-	SSH      SSHConfig  `json:"ssh"`
-	HTTP     HTTPConfig `json:"http"`
-	Timeout  int        `json:"timeout"` // seconds; 0 = default
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Group       string     `json:"group"`
+	Color       string     `json:"color"`
+	Env         string     `json:"env"` // dev | test | prod
+	ReadOnly    bool       `json:"readOnly"`
+	Driver      Driver     `json:"driver"`
+	Via         string     `json:"via"`
+	Host        string     `json:"host"`
+	Port        int        `json:"port"`
+	User        string     `json:"user"`
+	Database    string     `json:"database"` // optional default database
+	Path        string     `json:"path"`     // SQLite file
+	SSLMode     string     `json:"sslMode"`  // PostgreSQL: disable | prefer | require
+	CAFile      string     `json:"caFile"`
+	HistoryMode string     `json:"historyMode"` // empty = disabled in production, enabled elsewhere
+	SSH         SSHConfig  `json:"ssh"`
+	HTTP        HTTPConfig `json:"http"`
+	Timeout     int        `json:"timeout"` // seconds; 0 = default
 }
 
 type SSHConfig struct {
@@ -56,6 +58,7 @@ type SSHConfig struct {
 }
 
 type HTTPConfig struct {
+	CAFile     string `json:"caFile"`
 	URL        string `json:"url"`
 	Insecure   bool   `json:"insecure"`   // accept a self-signed certificate
 	SiteConfig bool   `json:"siteConfig"` // let tunnel.php use the site's own credentials
@@ -83,6 +86,7 @@ type ExecOptions struct {
 	StopOnError bool   // stop at the first failing statement
 	Session     string // pin a connection so session state survives between calls
 	RequireRow  bool   // a write that touches no row is an error (row changed by someone else)
+	FullBinary  bool   // return binary values over MaxInlineBinary in full (copies, not the UI)
 }
 
 // ErrNoRow is the message for a RequireRow statement that matched nothing.

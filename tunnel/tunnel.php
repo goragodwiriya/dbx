@@ -10,17 +10,25 @@
  * Requires PHP 7.4+ with PDO, and openssl or sodium.
  */
 $DBX_CONFIG = array(
-    'key'         => '',      // base64 key shared with DBX; empty = tunnel switched off
-    'readonly'    => false,   // true = refuse anything that writes
-    'site_config' => false,   // true = may use this site's own DB settings (Kotchasan, WordPress, Laravel)
-    'allow_ips'   => array(), // e.g. array('203.0.113.7', '198.51.100.0/24'); empty = any address
-    'expires'     => 0,       // unix time after which the tunnel stops answering; 0 = never
+    'key'           => /* DBX_KEY */ '',
+    'external_key'  => /* DBX_EXTERNAL */ false, // read DBX_TUNNEL_KEY from the PHP environment
+    'readonly'      => /* DBX_READONLY */ true,
+    'site_config'   => /* DBX_SITE */ false,
+    'client_target' => /* DBX_CLIENT */ false,
+    'target'        => /* DBX_TARGET */ array(),
+    'allow_ips'     => /* DBX_IPS */ array(),
+    'expires'       => /* DBX_EXPIRES */ 0, // unconfigured template is disabled
 );
 
 // ---------------------------------------------------------------------------
 // Nothing to edit below this line.
 
-define('DBX_TUNNEL_VERSION', 1);
+define('DBX_TUNNEL_VERSION', 2);
+define('DBX_WIRE_LIMIT', 16 * 1024 * 1024);
+define('DBX_DATA_LIMIT', 8 * 1024 * 1024);
+define('DBX_MAX_ROWS', 10000);
+define('DBX_MAX_STATEMENTS', 1000);
+define('DBX_TIMEOUT', 30);
 
 class DbxError extends Exception
 {
@@ -51,24 +59,42 @@ function dbx_main($cfg)
     if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST') {
         dbx_not_found();
     }
-    $key = base64_decode((string) $cfg['key'], true);
+    $localTest = PHP_SAPI === 'cli-server' && in_array($_SERVER['SERVER_NAME'] ?? '', array('127.0.0.1', '::1', '[::1]'), true) &&
+        in_array($_SERVER['REMOTE_ADDR'] ?? '', array('127.0.0.1', '::1'), true);
+    if (!$localTest && !in_array(strtolower((string) ($_SERVER['HTTPS'] ?? '')), array('on', '1'), true)) {
+        dbx_not_found();
+    }
+    $encoded = $cfg['external_key'] ? getenv('DBX_TUNNEL_KEY') : $cfg['key'];
+    $key = base64_decode((string) $encoded, true);
     if ($key === false || strlen($key) !== 32) {
         dbx_not_found();
     }
-    if (!empty($cfg['expires']) && time() > (int) $cfg['expires']) {
+    if (time() >= (int) $cfg['expires']) {
         dbx_not_found();
     }
     $ip = isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '';
     if (!empty($cfg['allow_ips']) && !dbx_ip_allowed($ip, $cfg['allow_ips'])) {
         dbx_not_found();
     }
-    $opened = dbx_open($key, file_get_contents('php://input'));
+    if (ini_get('memory_limit') === '-1') { ini_set('memory_limit', '128M'); }
+    if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > DBX_WIRE_LIMIT) {
+        dbx_not_found();
+    }
+    $body = file_get_contents('php://input', false, null, 0, DBX_WIRE_LIMIT + 1);
+    if ($body === false || strlen($body) > DBX_WIRE_LIMIT) {
+        dbx_not_found();
+    }
+    $opened = dbx_open($key, $body);
+    unset($body);
     if ($opened === null) {
         dbx_not_found();
     }
     list($plain, $cipher) = $opened;
-    $req = json_decode($plain, true);
-    if (!is_array($req)) {
+    $req = json_decode($plain, true, 32);
+    unset($plain, $opened);
+    if (!is_array($req) || ($req['v'] ?? 0) !== DBX_TUNNEL_VERSION ||
+        !is_string($req['id'] ?? null) || !preg_match('/^[a-f0-9]{24}$/D', $req['id']) ||
+        !is_string($req['op'] ?? null)) {
         dbx_not_found();
     }
     // The request is authentic from here on, so errors are reported (encrypted).
@@ -77,15 +103,21 @@ function dbx_main($cfg)
         if (abs(time() - $ts) > 300) {
             throw new DbxError('CLOCK', 'server time is ' . gmdate('Y-m-d H:i:s') . ' UTC');
         }
-        dbx_replay_check($key, isset($req['id']) ? (string) $req['id'] : '');
-        @set_time_limit(0);
-        $op = isset($req['op']) ? $req['op'] : '';
+        dbx_replay_check($key, $req['id']);
+        $timeout = (int) ini_get('max_execution_time');
+        if ($timeout <= 0 || $timeout > DBX_TIMEOUT) {
+            set_time_limit(DBX_TIMEOUT);
+        }
+        $op = $req['op'];
         if ($op === 'ping') {
             $resp = dbx_op_ping($cfg, $req);
         } elseif ($op === 'exec') {
             $resp = dbx_op_exec($cfg, $req);
         } elseif ($op === 'remove') {
-            $resp = array('removed' => @unlink(__FILE__));
+            if (!@unlink(__FILE__)) {
+                throw new DbxError('REMOVE', 'ลบไฟล์ไม่ได้ กรุณาลบผ่าน SFTP หรือ File Manager');
+            }
+            $resp = array('removed' => true);
         } else {
             throw new DbxError('OP', 'unknown operation');
         }
@@ -94,6 +126,18 @@ function dbx_main($cfg)
         $resp = array('ok' => false, 'code' => $e->dbxCode, 'error' => $e->getMessage());
     } catch (Throwable $e) {
         $resp = array('ok' => false, 'code' => 'ERROR', 'error' => dbx_clean_error($e));
+    }
+    $resp['id'] = $req['id'];
+    $resp['op'] = $req['op'];
+    if (getenv('DBX_AUDIT_LOG') === '1') {
+        $ok = $resp['ok'] && empty($resp['connectError']);
+        foreach ($resp['results'] ?? array() as $result) {
+            if (!empty($result['error'])) { $ok = false; break; }
+        }
+        error_log('DBX ' . json_encode(array('time' => gmdate('c'), 'ip' => $ip,
+            'keyId' => substr(hash('sha256', $key), 0, 16), 'id' => $req['id'],
+            'op' => in_array($req['op'], array('ping', 'exec', 'remove'), true) ? $req['op'] : 'unknown',
+            'database' => substr((string) ($req['db'] ?? ''), 0, 128), 'ok' => $ok)));
     }
     dbx_send($key, $cipher, $resp);
 }
@@ -112,6 +156,9 @@ function dbx_ip_allowed($ip, $list)
         $parts = explode('/', trim((string) $rule), 2);
         $net = @inet_pton($parts[0]);
         if ($net === false || strlen($net) !== strlen($bin)) {
+            continue;
+        }
+        if (isset($parts[1]) && !preg_match('/^[0-9]+$/D', $parts[1])) {
             continue;
         }
         $bits = isset($parts[1]) ? (int) $parts[1] : strlen($net) * 8;
@@ -136,11 +183,11 @@ function dbx_ip_allowed($ip, $list)
 
 function dbx_open($key, $body)
 {
-    if (!is_string($body) || strlen($body) < 40 || substr($body, 0, 4) !== 'DBX1') {
+    if (!is_string($body) || strlen($body) < 40 || substr($body, 0, 4) !== 'DBX2') {
         return null;
     }
     $c = $body[4];
-    $aad = substr($body, 0, 5);
+    $aad = substr($body, 0, 5) . ':request';
     $plain = false;
     if ($c === 'A') {
         if (!function_exists('openssl_decrypt')) {
@@ -160,7 +207,7 @@ function dbx_open($key, $body)
         return array(substr($plain, 1), $c);
     }
     if ($plain[0] === 'Z' && function_exists('gzuncompress')) {
-        $json = @gzuncompress(substr($plain, 1));
+        $json = @gzuncompress(substr($plain, 1), DBX_WIRE_LIMIT);
         return $json === false ? null : array($json, $c);
     }
     return null;
@@ -173,18 +220,20 @@ function dbx_send($key, $c, $resp)
         $flags |= JSON_INVALID_UTF8_SUBSTITUTE;
     }
     $json = json_encode($resp, $flags);
-    if ($json === false) {
-        $json = json_encode(array('ok' => false, 'code' => 'JSON', 'error' => json_last_error_msg()));
+    if ($json === false || strlen($json) > DBX_WIRE_LIMIT - 128) {
+        $json = json_encode(array('id' => $resp['id'], 'op' => $resp['op'], 'ok' => false,
+            'code' => 'LIMIT', 'error' => 'result exceeds tunnel response limit'));
     }
-    $plain = (strlen($json) > 1024 && function_exists('gzcompress')) ? 'Z' . gzcompress($json, 1) : 'J' . $json;
+    $compressed = strlen($json) > 1024 && function_exists('gzcompress') ? gzcompress($json, 1) : false;
+    $plain = is_string($compressed) && strlen($compressed) < strlen($json) ? 'Z' . $compressed : 'J' . $json;
     if ($c === 'A') {
         $iv = random_bytes(12);
         $tag = '';
-        $ct = openssl_encrypt($plain, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag, 'DBX1A', 16);
-        $out = 'DBX1A' . $iv . $ct . $tag;
+        $ct = openssl_encrypt($plain, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag, 'DBX2A:response', 16);
+        $out = 'DBX2A' . $iv . $ct . $tag;
     } else {
         $nonce = random_bytes(24);
-        $out = 'DBX1X' . $nonce . sodium_crypto_aead_xchacha20poly1305_ietf_encrypt($plain, 'DBX1X', $nonce, $key);
+        $out = 'DBX2X' . $nonce . sodium_crypto_aead_xchacha20poly1305_ietf_encrypt($plain, 'DBX2X:response', $nonce, $key);
     }
     while (ob_get_level() > 0) {
         ob_end_clean();
@@ -198,55 +247,45 @@ function dbx_send($key, $c, $resp)
 
 function dbx_replay_check($key, $id)
 {
-    if ($id === '' || strlen($id) > 64) {
-        throw new DbxError('REPLAY', 'missing request id');
+    // One lock for all workers. Replace the ledger atomically so a failed
+    // or interrupted update never erases the IDs of previous requests.
+    $base = getenv('DBX_REPLAY_DIR') ?: sys_get_temp_dir();
+    $dir = rtrim($base, '/\\') . '/dbx-' . hash('sha256', $key);
+    $failure = new DbxError('REPLAY_STORE', 'ไม่สามารถบันทึกรหัสคำขออย่างปลอดภัย');
+    if ((!@mkdir($dir, 0700) && !is_dir($dir)) || is_link($dir) ||
+        (fileperms($dir) & 0077) !== 0 ||
+        (function_exists('posix_geteuid') && fileowner($dir) !== posix_geteuid())) {
+        throw $failure;
     }
-    $dirs = array(sys_get_temp_dir());
-    $sp = (string) ini_get('session.save_path');
-    if ($sp !== '') {
-        $parts = explode(';', $sp);
-        $dirs[] = end($parts);
+    $lock = @fopen($dir . '/lock', 'c');
+    if (!$lock || !flock($lock, LOCK_EX)) {
+        throw $failure;
     }
-    $dir = '';
-    foreach ($dirs as $d) {
-        if ($d !== '' && @is_dir($d) && @is_writable($d)) {
-            $dir = $d;
-            break;
+    $tmp = null;
+    try {
+        $file = $dir . '/ids';
+        $data = is_file($file) ? @file_get_contents($file, false, null, 0, 1048577) : '';
+        if ($data === false || strlen($data) > 1048576) {
+            throw $failure;
         }
-    }
-    if ($dir === '') {
-        return; // nowhere to remember ids; the 5-minute clock window still applies
-    }
-    $file = rtrim($dir, '/\\') . DIRECTORY_SEPARATOR . 'dbx_' . substr(hash('sha256', $key), 0, 16) . '.ids';
-    $fh = @fopen($file, 'c+');
-    if (!$fh) {
-        return;
-    }
-    flock($fh, LOCK_EX);
-    $now = time();
-    $keep = array();
-    $seen = false;
-    foreach (explode("\n", (string) stream_get_contents($fh)) as $line) {
-        $p = explode(' ', $line, 2);
-        if (count($p) !== 2 || (int) $p[0] < $now - 600) {
-            continue;
+        $now = time();
+        $keep = '';
+        foreach (explode("\n", $data) as $line) {
+            if ($line === '') { continue; }
+            if (!preg_match('/^(\d+) ([a-f0-9]{24})$/D', $line, $m)) { throw $failure; }
+            if ((int) $m[1] < $now - 600) { continue; }
+            if ($m[2] === $id) { throw new DbxError('REPLAY', 'request already used'); }
+            $keep .= $line . "\n";
         }
-        if ($p[1] === $id) {
-            $seen = true;
+        $keep .= $now . ' ' . $id . "\n";
+        if (strlen($keep) > 1048576) { throw $failure; }
+        $tmp = $dir . '/ids.next';
+        if (@file_put_contents($tmp, $keep) !== strlen($keep) || !@rename($tmp, $file)) {
+            throw $failure;
         }
-        $keep[] = $line;
-    }
-    if (!$seen) {
-        $keep[] = $now . ' ' . $id;
-    }
-    ftruncate($fh, 0);
-    rewind($fh);
-    fwrite($fh, implode("\n", $keep) . "\n");
-    fflush($fh);
-    flock($fh, LOCK_UN);
-    fclose($fh);
-    if ($seen) {
-        throw new DbxError('REPLAY', 'request already used');
+    } finally {
+        if ($tmp !== null && is_file($tmp)) { @unlink($tmp); }
+        fclose($lock);
     }
 }
 
@@ -323,15 +362,28 @@ function dbx_site_config()
 
 function dbx_conn_details($cfg, $req)
 {
-    if (isset($req['conn']) && is_array($req['conn'])) {
-        return $req['conn'];
+    $sent = $req['conn'] ?? null;
+    if ($cfg['site_config']) {
+        if ($sent !== null) { throw new DbxError('TARGET', 'site settings cannot be overridden'); }
+        $c = dbx_site_config();
+        if (!$c) { throw new DbxError('NOCONN', 'ไม่พบค่าการเชื่อมต่อของเว็บไซต์'); }
+    } elseif ($cfg['client_target']) {
+        if (!is_array($sent)) { throw new DbxError('NOCONN', 'missing connection details'); }
+        return $sent;
+    } else {
+        $c = $cfg['target'];
+        if (empty($c['driver']) || !is_array($sent)) { throw new DbxError('TARGET', 'missing pinned target'); }
+        foreach ($c as $field => $value) {
+            if ((string) ($sent[$field] ?? '') !== (string) $value) {
+                throw new DbxError('TARGET', 'connection differs from the tunnel target');
+            }
+        }
+        $c['pass'] = $sent['pass'] ?? '';
     }
-    if (empty($cfg['site_config'])) {
-        throw new DbxError('NOCONN', 'no connection details were sent and site_config is off in tunnel.php');
-    }
-    $c = dbx_site_config();
-    if (!$c) {
-        throw new DbxError('NOCONN', 'no settings/database.php, wp-config.php or .env found next to tunnel.php');
+    $database = $c['driver'] === 'sqlite' ? 'main' : ($c['dbname'] ?? '');
+    $requested = $req['db'] ?? '';
+    if ($database === '' || !is_string($requested) || ($requested !== '' && $requested !== $database)) {
+        throw new DbxError('TARGET', 'database differs from the tunnel target');
     }
     return $c;
 }
@@ -362,6 +414,9 @@ function dbx_connect($cfg, $req)
     $user = isset($c['user']) ? $c['user'] : '';
     $pass = isset($c['pass']) ? $c['pass'] : '';
     $opts = array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 15);
+    if (strpbrk($host . $db . ($c['dbname'] ?? ''), ";\r\n\0") !== false) {
+        throw new DbxError('TARGET', 'invalid database endpoint');
+    }
     if ($driver === 'mysql') {
         $dsn = 'mysql:charset=utf8mb4;' . ($host[0] === '/' ? 'unix_socket=' . $host : 'host=' . $host);
         if (!empty($c['port'])) {
@@ -373,7 +428,7 @@ function dbx_connect($cfg, $req)
             $opts[dbx_my('MULTI_STATEMENTS')] = false;
         }
         $pdo = new PDO($dsn, $user, $pass, $opts);
-        if ($db === '' && !empty($c['dbname']) && !isset($req['conn'])) {
+        if ($db === '' && !empty($c['dbname']) && !$cfg['client_target']) {
             $db = $c['dbname'];
         }
         if ($db !== '') {
@@ -399,13 +454,33 @@ function dbx_connect($cfg, $req)
         if ($path[0] !== '/' && !preg_match('/^[A-Za-z]:[\\\\\/]/', $path)) {
             $path = __DIR__ . '/' . $path;
         }
-        if (!is_file($path)) {
+        $path = realpath($path);
+        if ($path === false || !is_file($path)) {
             throw new DbxError('NOCONN', 'SQLite file not found: ' . $path);
         }
+        // PDO SQLite checks attached file names against open_basedir. Narrow
+        // it before opening this request's connection, including for write jobs.
+        if (strpos($path, PATH_SEPARATOR) !== false || @ini_set('open_basedir', $path) === false) {
+            throw new DbxError('TARGET', 'cannot confine SQLite to its database file');
+        }
+        $flag = function ($name) {
+            foreach (array('Pdo\\Sqlite::' . $name, 'PDO::SQLITE_' . $name) as $constant) {
+                if (defined($constant)) { return constant($constant); }
+            }
+            throw new DbxError('DRIVER', 'PDO SQLite open flags are unavailable');
+        };
+        $opts[$flag('ATTR_OPEN_FLAGS')] = $flag($cfg['readonly'] ? 'OPEN_READONLY' : 'OPEN_READWRITE');
         $pdo = new PDO('sqlite:' . $path, null, null, $opts);
         $pdo->exec('PRAGMA foreign_keys = ON');
+        if ($cfg['readonly']) { $pdo->exec('PRAGMA query_only = ON'); }
     } else {
         throw new DbxError('DRIVER', 'unsupported driver ' . $driver);
+    }
+    if ($driver === 'pgsql') {
+        $pdo->exec('SET statement_timeout = 30000');
+    } elseif ($driver === 'mysql') {
+        $maria = stripos($pdo->getAttribute(PDO::ATTR_SERVER_VERSION), 'mariadb') !== false;
+        $pdo->exec($maria ? 'SET SESSION max_statement_time = 30' : 'SET SESSION max_execution_time = 30000');
     }
     return array($pdo, $driver);
 }
@@ -432,6 +507,11 @@ function dbx_op_ping($cfg, $req)
         ),
         'readonly' => !empty($cfg['readonly']),
         'siteConfig' => !empty($cfg['site_config']),
+        'expires' => $cfg['expires'],
+        'clientIP' => $_SERVER['REMOTE_ADDR'] ?? '',
+        'targetMode' => $cfg['site_config'] ? 'site' : ($cfg['client_target'] ? 'client' : 'fixed'),
+        'target' => (object) $cfg['target'],
+        'replayReady' => true,
         'time' => time(),
     );
     if (!empty($cfg['site_config'])) {
@@ -456,7 +536,7 @@ function dbx_is_read($sql)
 {
     $s = preg_replace('~^(\s+|--[^\n]*\n?|#[^\n]*\n?|/\*.*?\*/|\()+~s', '', $sql);
     if (!preg_match('/^([A-Za-z]+)/', $s, $m)) {
-        return true;
+        return false;
     }
     $w = strtoupper($m[1]);
     if (in_array($w, array('SHOW', 'DESCRIBE', 'DESC', 'EXPLAIN', 'VALUES', 'TABLE', 'HELP', 'USE', 'WITH'), true)) {
@@ -471,14 +551,15 @@ function dbx_is_read($sql)
     return false;
 }
 
-function dbx_cell($v, &$budget)
+function dbx_cell($v, &$budget, $full)
 {
+    $budget -= 32; // account for the cell even for empty strings and booleans
     if ($v === null) {
         $budget -= 4;
         return null;
     }
     if (is_resource($v)) {
-        $v = stream_get_contents($v);
+        $v = stream_get_contents($v, DBX_DATA_LIMIT + 1);
     }
     if (is_bool($v)) {
         return $v ? 'true' : 'false';
@@ -487,9 +568,10 @@ function dbx_cell($v, &$budget)
         $v = (string) $v;
     }
     $n = strlen($v);
+    if ($n > DBX_DATA_LIMIT) { throw new DbxError('LIMIT', 'one cell exceeds the tunnel result limit'); }
     $budget -= $n;
     if (strpos($v, "\0") !== false || !preg_match('//u', $v)) {
-        return $n > 1048576 ? array('b' => '', 'n' => $n) : array('b' => base64_encode($v), 'n' => $n);
+        return ($n > 1048576 && !$full) ? array('b' => '', 'n' => $n) : array('b' => base64_encode($v), 'n' => $n);
     }
     return $v;
 }
@@ -510,6 +592,10 @@ function dbx_bind($stmt, $i, $p)
 function dbx_op_exec($cfg, $req)
 {
     $stmts = isset($req['stmts']) && is_array($req['stmts']) ? $req['stmts'] : array();
+    if (!$stmts || count($stmts) > DBX_MAX_STATEMENTS) {
+        throw new DbxError('LIMIT', 'batch must contain 1 to 1000 statements');
+    }
+    $deadline = microtime(true) + DBX_TIMEOUT;
     $readonly = !empty($cfg['readonly']);
     if ($readonly) {
         foreach ($stmts as $st) {
@@ -522,8 +608,11 @@ function dbx_op_exec($cfg, $req)
     $tx = !empty($req['tx']);
     $limit = isset($req['limit']) ? (int) $req['limit'] : 1000;
     $budget = isset($req['maxBytes']) ? (int) $req['maxBytes'] : 8388608;
+    $limit = $limit < 0 ? DBX_MAX_ROWS : min($limit, DBX_MAX_ROWS);
+    $budget = min(DBX_DATA_LIMIT, max(1, $budget));
     $stop = !empty($req['stopOnError']);
     $requireRow = !empty($req['requireRow']);
+    $full = !empty($req['fullBinary']);
     if ($readonly && $driver !== 'sqlite') {
         $pdo->exec($driver === 'mysql' ? 'START TRANSACTION READ ONLY' : 'BEGIN READ ONLY');
     } elseif ($tx) {
@@ -538,7 +627,8 @@ function dbx_op_exec($cfg, $req)
         $r = array('sql' => $sql, 'hasRows' => false, 'more' => false, 'affected' => 0, 'insertId' => 0);
         $t0 = microtime(true);
         try {
-            if ($params) {
+            if (microtime(true) > $deadline) { throw new DbxError('LIMIT', 'batch timed out'); }
+            if ($params || $readonly) {
                 $s = $pdo->prepare($sql);
                 foreach (array_values($params) as $i => $p) {
                     dbx_bind($s, $i + 1, $p);
@@ -561,6 +651,7 @@ function dbx_op_exec($cfg, $req)
                 $r['columns'] = $cols;
                 $rows = array();
                 while (true) {
+                    if (microtime(true) > $deadline) { throw new DbxError('LIMIT', 'query timed out'); }
                     if (($limit >= 0 && count($rows) >= $limit) || $budget <= 0) {
                         if ($s->fetch(PDO::FETCH_NUM) !== false) {
                             $r['more'] = true;
@@ -571,9 +662,17 @@ function dbx_op_exec($cfg, $req)
                     if ($row === false) {
                         break;
                     }
+                    $remaining = $budget;
                     foreach ($row as $j => $v) {
-                        $row[$j] = dbx_cell($v, $budget);
+                        $row[$j] = dbx_cell($v, $remaining, $full);
+                        if ($remaining < 0) { break; }
                     }
+                    if ($remaining < 0) {
+                        if (!$rows) { throw new DbxError('LIMIT', 'one row exceeds the remaining result budget'); }
+                        $r['more'] = true;
+                        break;
+                    }
+                    $budget = $remaining;
                     $rows[] = $row;
                 }
                 $r['rows'] = $rows;
