@@ -502,6 +502,7 @@ function showMenu(r, x, y) {
       { label: 'รีเฟรช', icon: 'refresh', key: 'F5', action: () => refreshConn(c.id) },
       '-',
       { label: 'แก้ไขการเชื่อมต่อ…', icon: 'edit', action: () => act.editConnection(c.id) },
+      { label: 'เปลี่ยนชื่อการเชื่อมต่อ…', icon: 'edit', action: () => act.renameConnection(c.id) },
       { label: 'ทำสำเนา', icon: 'copy', action: () => act.duplicateConnection(c.id) },
       c.via === 'http' ? '-' : null,
       c.via === 'http' ? { label: 'ข้อมูล tunnel บนเซิร์ฟเวอร์', icon: 'globe', action: () => act.tunnelInfo(c.id) } : null,
@@ -524,6 +525,7 @@ function showMenu(r, x, y) {
       '-',
       { label: 'รีเฟรช', icon: 'refresh', key: 'F5', action: () => loadObjects(r.conn, r.db, true) },
       { label: 'คัดลอกชื่อ', icon: 'copy', action: () => copyText(r.db) },
+      c.driver !== 'sqlite' ? { label: 'เปลี่ยนชื่อฐานข้อมูล…', icon: 'edit', disabled: ro, action: () => act.renameDatabase(r.conn, r.db) } : null,
       c.driver !== 'sqlite' ? '-' : null,
       c.driver !== 'sqlite' ? { label: 'ลบฐานข้อมูล…', icon: 'trash', danger: true, disabled: ro, action: () => act.dropDatabase(r.conn, r.db) } : null,
     ];
@@ -534,6 +536,7 @@ function showMenu(r, x, y) {
       { label: 'ER diagram ของ schema นี้', icon: 'erd', action: () => act.openERD({ conn: r.conn, db: r.db, schema: r.schema }) },
       { label: 'รีเฟรช', icon: 'refresh', action: () => loadObjects(r.conn, r.db, true) },
       '-',
+      c.driver === 'postgres' ? { label: 'เปลี่ยนชื่อ schema…', icon: 'edit', disabled: ro, action: () => act.renameObject(r.conn, r.db, { kind: 'schema', name: r.schema, schema: r.schema }) } : null,
       { label: 'ลบ schema…', icon: 'trash', danger: true, disabled: ro, action: () => act.dropObject(r.conn, r.db, { kind: 'schema', name: r.schema, schema: r.schema }) },
     ];
   } else if (r.type === 'group') {
@@ -559,7 +562,7 @@ function showMenu(r, x, y) {
       isTable ? { label: 'เครื่องมือ: ตรวจสอบ ซ่อม บีบอัด เปลี่ยน engine/collation…', icon: 'wrench', action: () => act.maintenance({ conn: r.conn, db: r.db, objects: [o] }) } : null,
       '-',
       { label: 'คัดลอกชื่อ', icon: 'copy', action: () => copyText(o.name) },
-      isTable || isView || o.kind === 'sequence' ? { label: 'เปลี่ยนชื่อ…', icon: 'edit', disabled: ro, action: () => act.renameObject(r.conn, r.db, o) } : null,
+      { label: 'เปลี่ยนชื่อ…', icon: 'edit', disabled: ro, action: () => act.renameObject(r.conn, r.db, o) },
       isTable ? { label: 'ทำสำเนาตาราง…', icon: 'copy', disabled: ro, action: () => act.copyTable(r.conn, r.db, o) } : null,
       '-',
       isTable ? { label: 'ล้างข้อมูลทั้งหมด (TRUNCATE)…', icon: 'trash', danger: true, disabled: ro, action: () => act.truncateTable(r.conn, r.db, o) } : null,

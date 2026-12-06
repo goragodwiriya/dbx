@@ -106,6 +106,9 @@ type Plan struct {
 	Note string   `json:"note,omitempty"`
 	// Secret marks a plan that holds a password: it stays out of the history.
 	Secret bool `json:"secret,omitempty"`
+	// Release names a database whose pooled connections must close before
+	// the plan runs (rename, drop).
+	Release string `json:"release,omitempty"`
 }
 
 func (p Plan) All() []string {

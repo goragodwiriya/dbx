@@ -44,7 +44,7 @@ test:
 # and DBX_MSSQL_TUNNEL=1 to test it through the tunnel (needs pdo_sqlsrv)
 it:
 	DBX_IT=1 DBX_MYSQL=$(DBX_MYSQL) DBX_PG=$(DBX_PG) DBX_MSSQL=$(DBX_MSSQL) DBX_MSSQL_TUNNEL=$(DBX_MSSQL_TUNNEL) \
-		go test -count=1 -run "Integration|Transfer|Maintenance|Admin" ./internal/db/ ./internal/app/
+		go test -count=1 -run "Integration|Transfer|Maintenance|Admin|Rename" ./internal/db/ ./internal/app/
 
 install: all
 	install -Dm755 $(BIN) $(PREFIX)/bin/dbx

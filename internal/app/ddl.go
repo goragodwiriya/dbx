@@ -86,7 +86,19 @@ func (a *App) PlanAction(req ActionReq) (db.Plan, error) {
 		if err := needName(); err != nil {
 			return p, err
 		}
+		if db.NeedsRecreate(l.cfg.Driver, req.Object.Kind) {
+			ctx, cancel := bg()
+			defer cancel()
+			return db.RecreateRenamed(ctx, l.ex, l.d, req.DB, req.Object, name)
+		}
 		p = l.d.Rename(req.DB, req.Object, name)
+	case "renameDatabase":
+		if err := needName(); err != nil {
+			return p, err
+		}
+		ctx, cancel := bg()
+		defer cancel()
+		return db.RenameDatabasePlan(ctx, l.ex, l.d, req.DB, name)
 	case "copy":
 		if err := needName(); err != nil {
 			return p, err
@@ -130,6 +142,14 @@ func (a *App) ExecPlan(id, database string, p db.Plan) (*PlanResult, error) {
 		return out
 	}
 	// DROP DATABASE must not run while our own pools hold it open.
+	if p.Release != "" {
+		if r, ok := l.ex.(interface{ Release(string) }); ok {
+			r.Release(p.Release)
+		}
+		if database == p.Release {
+			database = ""
+		}
+	}
 	for _, s := range p.Body {
 		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(s)), "DROP DATABASE") {
 			if r, ok := l.ex.(interface{ Release(string) }); ok {

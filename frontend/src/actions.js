@@ -351,7 +351,38 @@ export async function renameObject(id, db, o) {
   const p = await plan({ conn: id, db, action: 'rename', object: o, name });
   if (p && (await reviewPlan({ conn: id, db, plan: p, okText: 'เปลี่ยนชื่อ' }))) {
     closeObjectTabs(id, db, o.name);
+    toast('เปลี่ยนชื่อเป็น ' + name + ' แล้ว', 'ok');
     tree.loadObjects(id, db, true);
+  }
+}
+
+export async function renameDatabase(id, db) {
+  const name = await promptBox({ title: 'เปลี่ยนชื่อฐานข้อมูล', label: 'ชื่อใหม่ของ ' + db, value: db, okText: 'ถัดไป' });
+  if (!name || name === db) return;
+  const p = await plan({ conn: id, db, action: 'renameDatabase', name });
+  if (!p) return;
+  // tabs still point at the old name
+  const open = allTabs().filter((t) => t.conn === id && t.db === db && !t.path);
+  if (open.length && !(await confirmBox({ title: 'ปิดแท็บ', message: `ปิด ${open.length} แท็บของฐานข้อมูล ${db} ก่อนเปลี่ยนชื่อ?` }))) return;
+  for (const t of open) if (!(await closeTab(t))) return;
+  if (await reviewPlan({ conn: id, db: '', plan: p, title: 'เปลี่ยนชื่อฐานข้อมูล ' + db + ' เป็น ' + name, okText: 'เปลี่ยนชื่อ', danger: conn(id).driver === 'mysql' })) {
+    toast('เปลี่ยนชื่อเป็น ' + name + ' แล้ว', 'ok');
+    await tree.refreshConn(id);
+    tree.expandDB(id, name);
+  }
+}
+
+export async function renameConnection(id) {
+  const c = conn(id);
+  if (!c) return;
+  const name = await promptBox({ title: 'เปลี่ยนชื่อการเชื่อมต่อ', label: 'ชื่อที่แสดง', value: c.name, okText: 'เปลี่ยนชื่อ' });
+  if (!name || name.trim() === c.name) return;
+  try {
+    await call('SaveConnection', { ...c, name: name.trim() }, {});
+    await loadConnections();
+    toast('เปลี่ยนชื่อแล้ว', 'ok');
+  } catch (e) {
+    fail(e);
   }
 }
 
