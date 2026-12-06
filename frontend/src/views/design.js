@@ -1,10 +1,10 @@
 // Table designer: columns, indexes, foreign keys and the DDL. Saving shows
 // the exact ALTER/CREATE statements before anything runs.
-import { h, clear, uid } from '../util.js';
+import { h, clear, uid, driverName } from '../util.js';
 import { icon } from '../icons.js';
 import { call, copyText } from '../api.js';
 import { toast, fail, confirmBox, reviewPlan, select, modal } from '../ui.js';
-import { conn, quoteIdent, qualified } from '../state.js';
+import { conn, quoteIdent, qualified, defaultSchema } from '../state.js';
 import * as tree from '../tree.js';
 import * as act from '../actions.js';
 
@@ -12,6 +12,7 @@ const defaultID = {
   mysql: { type: 'int', autoIncrement: true },
   postgres: { type: 'integer', autoIncrement: true },
   sqlite: { type: 'INTEGER', autoIncrement: false },
+  mssql: { type: 'int', autoIncrement: true },
 };
 
 export function designView(tab, o) {
@@ -64,7 +65,7 @@ export function designView(tab, o) {
     const id = defaultID[drv];
     return {
       name: '',
-      schema: o.schema || (drv === 'postgres' ? 'public' : ''),
+      schema: o.schema || defaultSchema[drv] || '',
       comment: '',
       engine: meta.defaultEngine || '',
       collation: '',
@@ -141,8 +142,8 @@ export function designView(tab, o) {
       if (model.collation && !colls.includes(model.collation)) coll.append(h('option', { value: model.collation }, model.collation));
       coll.value = model.collation || '';
       head.append(h('label', 'Engine'), eng, h('label', 'Collation'), coll);
-    } else if (drv === 'postgres') {
-      head.append(h('label', 'Schema'), h('span', model.schema || 'public'), h('span'), h('span'));
+    } else if (defaultSchema[drv]) {
+      head.append(h('label', 'Schema'), h('span', model.schema || defaultSchema[drv]), h('span'), h('span'));
     }
     if (isNew) setTimeout(() => name.focus(), 0);
   }
@@ -182,7 +183,7 @@ export function designView(tab, o) {
       h('span.sep'),
       h('button.btn.icon', { title: 'เลื่อนขึ้น', disabled: !canMove || cur <= 0, on: { click: () => move(-1) } }, icon('up')),
       h('button.btn.icon', { title: 'เลื่อนลง', disabled: !canMove || cur >= model.columns.length - 1, on: { click: () => move(1) } }, icon('down')),
-      !canMove ? h('span.muted', { style: { fontSize: '12px' } }, 'PostgreSQL ย้ายลำดับคอลัมน์ไม่ได้') : null);
+      !canMove ? h('span.muted', { style: { fontSize: '12px' } }, (driverName[drv] || drv) + ' ย้ายลำดับคอลัมน์ไม่ได้ (คอลัมน์ใหม่จะต่อท้าย)') : null);
     const hasComment = drv !== 'sqlite';
     const table = h('table.dt', h('thead', h('tr',
       h('th', { style: { width: '28px' } }, '#'),
@@ -241,7 +242,7 @@ export function designView(tab, o) {
 
   function addCol(at) {
     at = Math.max(0, Math.min(at, model.columns.length));
-    model.columns.splice(at, 0, { name: '', type: drv === 'postgres' ? 'varchar(255)' : drv === 'sqlite' ? 'TEXT' : 'varchar(255)', nullable: true, default: null, autoIncrement: false, comment: '', pk: false, origName: '' });
+    model.columns.splice(at, 0, { name: '', type: drv === 'mssql' ? 'nvarchar(255)' : drv === 'sqlite' ? 'TEXT' : 'varchar(255)', nullable: true, default: null, autoIncrement: false, comment: '', pk: false, origName: '' });
     cur = at;
     renderTabs();
     renderBody();
@@ -298,7 +299,7 @@ export function designView(tab, o) {
   function renderFK() {
     const fks = (info && info.fks) || [];
     const q = (n) => quoteIdent(drv, n);
-    const tpl = 'ALTER TABLE ' + qualified(drv, o.schema, origName) + '\n  ADD CONSTRAINT ' + q('fk_' + origName + '_col') + '\n  FOREIGN KEY (' + q('col') + ') REFERENCES ' + q('other_table') + ' (' + q('id') + ')\n  ON DELETE RESTRICT ON UPDATE CASCADE;\n';
+    const tpl = 'ALTER TABLE ' + qualified(drv, o.schema, origName) + '\n  ADD CONSTRAINT ' + q('fk_' + origName + '_col') + '\n  FOREIGN KEY (' + q('col') + ') REFERENCES ' + q('other_table') + ' (' + q('id') + ')\n  ON DELETE ' + (drv === 'mssql' ? 'NO ACTION' : 'RESTRICT') + ' ON UPDATE CASCADE;\n';
     const bar = h('div.toolbar',
       drv !== 'sqlite' ? h('button.btn', { on: { click: () => act.newQuery({ conn: o.conn, db: o.db, sql: tpl, title: 'FK ' + origName }) } }, icon('plus'), 'เพิ่ม foreign key (เขียน SQL)') : null,
       h('span.muted', { style: { fontSize: '12px' } }, drv === 'sqlite' ? 'SQLite กำหนด foreign key ได้ตอนสร้างตารางเท่านั้น' : 'foreign key ตรวจว่าค่าในคอลัมน์มีอยู่จริงในตารางที่อ้างถึง'));

@@ -1,22 +1,23 @@
 // The SQL editor tab: run the statement at the cursor or everything, see
 // each result in its own tab, load more rows, export, history, files.
-import { h, clear, uid, fmtNum, fmtMs } from '../util.js';
+import { h, clear, uid, fmtNum, fmtMs, on } from '../util.js';
 import { icon } from '../icons.js';
 import { call, copyText } from '../api.js';
 import { toast, fail, confirmBox, modal, select, dragResize } from '../ui.js';
 import { Grid } from '../grid.js';
 import { createEditor } from '../editor.js';
-import { conn, live, setting, saveSetting } from '../state.js';
+import { state, conn, live, connect, setting, saveSetting } from '../state.js';
 import * as tree from '../tree.js';
 import * as act from '../actions.js';
 
 const DDL_RE = /^\s*(CREATE|ALTER|DROP|RENAME|TRUNCATE|COMMENT)\b/i;
 
 export function queryView(tab, o) {
-  const c = conn(tab.conn);
-  const session = 'q-' + uid();
+  let c = conn(tab.conn);
+  let session = 'q-' + uid();
   let path = o.path || '';
   let saved = path ? o.sql || '' : '';
+  tab.path = path;
   let running = false;
   let results = [];
   let cur = -1; // index into results of the shown result set, -1 = messages
@@ -30,15 +31,39 @@ export function queryView(tab, o) {
   const bStop = btn('stop', 'หยุด', 'หยุดคำสั่งที่กำลังรัน', () => stop());
   bStop.disabled = true;
   const l = live(tab.conn);
-  const dbs = (l && l.databases) || [];
-  const dbSel = select([['', '— เลือกฐานข้อมูล —'], ...dbs], tab.db || '', (v) => { tab.setDB(v); loadCompletion(); });
+  // Which connection and database the tab runs on; a file opened from
+  // outside may start with none and pick one later.
+  const connSel = select([], '', (v) => setConn(v));
+  connSel.title = 'การเชื่อมต่อที่ใช้รันคำสั่งและเติมชื่อตาราง/คอลัมน์';
+  connSel.style.maxWidth = '200px';
+  const dbSel = select([], '', (v) => { tab.setDB(v); loadCompletion(); });
   dbSel.title = 'ฐานข้อมูลที่ใช้รันคำสั่ง';
   dbSel.style.maxWidth = '220px';
+  function fillConns() {
+    clear(connSel);
+    connSel.append(h('option', { value: '' }, state.conns.length ? '— เลือกการเชื่อมต่อ —' : '— ยังไม่มีการเชื่อมต่อ —'));
+    for (const x of state.conns) connSel.append(h('option', { value: x.id }, x.name + (x.env === 'prod' ? ' (PROD)' : '')));
+    connSel.value = tab.conn || '';
+  }
+  function fillDBs() {
+    const lv = tab.conn && live(tab.conn);
+    const list = (lv && lv.databases) || [];
+    clear(dbSel);
+    dbSel.append(h('option', { value: '' }, tab.conn ? '— เลือกฐานข้อมูล —' : '—'));
+    for (const d of list) dbSel.append(h('option', { value: d }, d));
+    if (tab.db && !list.includes(tab.db)) dbSel.append(h('option', { value: tab.db }, tab.db));
+    dbSel.value = tab.db || '';
+    dbSel.disabled = !tab.conn;
+  }
+  fillConns();
+  fillDBs();
   const limSel = select([['100', 'แสดงไม่เกิน 100 แถว'], ['1000', 'แสดงไม่เกิน 1,000 แถว'], ['5000', 'แสดงไม่เกิน 5,000 แถว'], ['20000', 'แสดงไม่เกิน 20,000 แถว']], String(limit), (v) => { limit = Number(v); saveSetting('queryLimit', limit); });
   limSel.title = 'SELECT ที่ไม่มี LIMIT จะถูกจำกัดจำนวนแถวที่ดึงมาแสดง (กด “โหลดเพิ่ม” เพื่อดูต่อ)';
-  const toolbar = h('div.toolbar', bRun, bAll, bStop, h('span.sep'), icon('db', 'ico-db'), dbSel, h('span.sep'),
-    btn('open', '', 'เปิดไฟล์ SQL', () => openFile(), '.icon'),
-    btn('save', '', 'บันทึกเป็นไฟล์ (Ctrl+S)', () => saveFile(), '.icon'),
+  const toolbar = h('div.toolbar', bRun, bAll, bStop, h('span.sep'), icon('plug', 'ico-db'), connSel, icon('db', 'ico-db'), dbSel, h('span.sep'),
+    btn('open', '', 'เปิดไฟล์ SQL (Ctrl+O)', () => openFile(), '.icon'),
+    btn('save', '', 'บันทึก (Ctrl+S)', () => saveFile(), '.icon'),
+    btn('saveAs', '', 'บันทึกเป็นไฟล์ใหม่ (Ctrl+Shift+S)', () => saveAs(), '.icon'),
+    btn('wand', 'จัดรูปแบบ', 'จัดรูปแบบ SQL ของส่วนที่เลือกหรือทั้งหมด (Ctrl+Shift+F)', () => ed.format()),
     btn('history', 'ประวัติ', 'คำสั่งที่เคยรัน', () => showHistory()),
     h('span.grow'), limSel);
 
@@ -46,10 +71,12 @@ export function queryView(tab, o) {
   const edBox = h('div.qeditor');
   const ed = createEditor(edBox, {
     doc: o.sql || '',
-    driver: c.driver,
+    driver: c ? c.driver : '',
     version: l && l.version,
     onRun: (mode) => run(mode),
     onSave: () => saveFile(),
+    onSaveAs: () => saveAs(),
+    onError: (e) => fail(e),
     onChange: () => tab.setDirty(ed.getText() !== saved && ed.getText().trim() !== ''),
     placeholder: 'พิมพ์คำสั่ง SQL ที่นี่ แล้วกด Ctrl+Enter เพื่อรันคำสั่งที่เคอร์เซอร์อยู่',
   });
@@ -84,8 +111,36 @@ export function queryView(tab, o) {
       h('div', { style: { marginTop: '6px' } }, h('kbd', 'Ctrl'), ' + ', h('kbd', 'Space'), '  แนะนำชื่อตารางและคอลัมน์'))));
   }
 
+  // Moves the tab to another connection (or none). The editor keeps its text.
+  async function setConn(id) {
+    if (id === (tab.conn || '')) return;
+    if (running) {
+      connSel.value = tab.conn || '';
+      return toast('รอให้คำสั่งที่กำลังรันเสร็จก่อน');
+    }
+    if (tab.conn) call('CloseSession', tab.conn, session).catch(() => {});
+    session = 'q-' + uid();
+    tab.setConn(id || '');
+    c = conn(id);
+    let lv = null;
+    if (id) {
+      try {
+        lv = await connect(id);
+      } catch (e) {
+        fail(e);
+      }
+      if (tab.conn !== id) return; // switched again meanwhile
+      const def = (c && c.database) || (lv && lv.databases && lv.databases.length === 1 ? lv.databases[0] : '');
+      if (def) tab.setDB(def);
+    }
+    fillConns();
+    fillDBs();
+    ed.setDialect(c ? c.driver : '', lv && lv.version);
+    loadCompletion();
+  }
+
   async function loadCompletion() {
-    if (!tab.db) {
+    if (!tab.conn || !tab.db) {
       ed.setSchema({});
       return;
     }
@@ -110,6 +165,11 @@ export function queryView(tab, o) {
 
   async function run(mode, confirmed) {
     if (running) return;
+    if (!tab.conn) {
+      toast(state.conns.length ? 'เลือกการเชื่อมต่อในแถบเครื่องมือก่อนรันคำสั่ง' : 'เพิ่มการเชื่อมต่อก่อนรันคำสั่ง');
+      connSel.focus();
+      return;
+    }
     const text = ed.getText();
     if (!text.trim()) {
       toast('ยังไม่มีคำสั่งให้รัน');
@@ -255,37 +315,50 @@ export function queryView(tab, o) {
 
   async function openFile() {
     try {
-      const p = await call('PickOpenPath', 'เปิดไฟล์ SQL', [{ name: 'SQL', pattern: '*.sql;*.sql.gz;*.txt' }]);
-      if (!p) return;
-      const text = await call('ReadText', p);
-      const name = p.split('/').pop();
-      if (ed.getText().trim() && ed.getText() !== saved) {
-        act.newQuery({ conn: tab.conn, db: tab.db, sql: text, path: p, title: name });
-        return;
-      }
-      ed.setText(text);
-      path = p;
-      saved = text;
-      tab.setTitle(name);
-      tab.setDirty(false);
+      const f = await call('OpenSQLFile');
+      if (f) act.openSqlFile(f, tab);
     } catch (e) {
       fail(e);
     }
   }
 
+  // loadFile puts a file into this tab (used when the tab is still empty).
+  function loadFile(f) {
+    ed.setText(f.text);
+    setPath(f.path, f.text);
+    ed.focus();
+  }
+
+  function setPath(p, text) {
+    path = p;
+    tab.path = p;
+    saved = text;
+    tab.key = p ? 'file\u0001' + p : undefined;
+    tab.setTitle(p ? p.split('/').pop() : tab.title);
+    tab.setDirty(false);
+  }
+
   async function saveFile() {
+    if (!path) return saveAs();
     const text = ed.getText();
     try {
-      let p = path;
-      if (p) await call('WriteText', p, text);
-      else {
-        p = await call('SaveText', 'บันทึกคำสั่ง SQL', (tab.title.replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'query') + '.sql', text);
-        if (!p) return false;
-      }
-      path = p;
-      saved = text;
-      tab.setTitle(p.split('/').pop());
-      tab.setDirty(false);
+      await call('SaveSQLFile', path, text);
+      setPath(path, text);
+      toast('บันทึก ' + path.split('/').pop() + ' แล้ว', 'ok');
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+  }
+
+  async function saveAs() {
+    const text = ed.getText();
+    try {
+      const name = path ? path.split('/').pop() : (tab.title.replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'query') + '.sql';
+      const p = await call('SaveSQLFileAs', name.replace(/\.gz$/i, ''), text);
+      if (!p) return false;
+      setPath(p, text);
       toast('บันทึกที่ ' + p, 'ok');
       return true;
     } catch (e) {
@@ -299,7 +372,7 @@ export function queryView(tab, o) {
     const list = h('div.list.hist', { style: { maxHeight: '55vh' } });
     const all = h('label.chk', h('input', { type: 'checkbox' }), 'ทุกการเชื่อมต่อ');
     const load = async () => {
-      const items = await call('History', all.firstChild.checked ? '' : tab.conn, q.value.trim());
+      const items = await call('History', all.firstChild.checked || !tab.conn ? '' : tab.conn, q.value.trim());
       clear(list);
       if (!items.length) list.append(h('div.li.muted', 'ไม่มีประวัติ'));
       for (const it of items) {
@@ -314,13 +387,13 @@ export function queryView(tab, o) {
     q.oninput = () => load().catch(fail);
     all.firstChild.onchange = () => load().catch(fail);
     const m = modal({ title: 'ประวัติคำสั่ง', icon: 'history', wide: true, body: h('div.col', h('div.row', q, all), list), buttons: [
-      { text: 'ล้างประวัติการเชื่อมต่อนี้', close: false, onClick: async () => {
+      tab.conn ? { text: 'ล้างประวัติการเชื่อมต่อนี้', close: false, onClick: async () => {
         if (await confirmBox({ title: 'ล้างประวัติ', message: 'ลบประวัติ SQL ของ ' + c.name + ' ทั้งหมด?', okText: 'ล้างประวัติ', danger: true })) {
           await call('ClearHistory', tab.conn);
           await load();
         }
         return false;
-      } },
+      } } : null,
       { text: 'ปิด', cls: 'primary', primary: true },
     ] });
     load().catch(fail);
@@ -331,8 +404,16 @@ export function queryView(tab, o) {
   setTimeout(() => ed.focus(), 0);
   if (path) tab.setDirty(false);
 
+  const offConns = on('conns', () => { c = conn(tab.conn); fillConns(); });
+  const offLive = on('live', (id) => { if (id === tab.conn) fillDBs(); });
+
   return {
     el,
+    loadFile,
+    isBlank: () => !path && !ed.getText().trim(),
+    save: () => saveFile(),
+    // detach keeps a file tab open when its connection goes away.
+    detach: () => setConn(''),
     onShow() {
       setTimeout(() => ed.focus(), 0);
     },
@@ -353,7 +434,9 @@ export function queryView(tab, o) {
     destroy() {
       grid.destroy();
       ed.destroy();
-      call('CloseSession', tab.conn, session).catch(() => {});
+      offConns();
+      offLive();
+      if (tab.conn) call('CloseSession', tab.conn, session).catch(() => {});
     },
     status() {
       if (cur >= 0 && results[cur]) {

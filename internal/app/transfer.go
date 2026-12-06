@@ -83,8 +83,21 @@ func objKey(d db.Driver, schema, name string) string {
 		return schema + "." + name
 	case db.SQLite:
 		return strings.ToLower(name) // SQLite names ignore case
+	case db.MSSQL:
+		if schema == "" {
+			schema = "dbo"
+		}
+		return strings.ToLower(schema + "." + name) // default collations ignore case
 	}
 	return name
+}
+
+// createSchemaSQL makes a schema unless it exists.
+func createSchemaSQL(d db.Dialect, s string) string {
+	if d.Driver() == db.MSSQL {
+		return "IF SCHEMA_ID(N'" + strings.ReplaceAll(s, "'", "''") + "') IS NULL EXEC (N'CREATE SCHEMA " + strings.ReplaceAll(d.Quote(s), "'", "''") + "')"
+	}
+	return "CREATE SCHEMA IF NOT EXISTS " + d.Quote(s)
 }
 
 var kindLabel = map[string]string{"view": "วิว", "matview": "materialized view", "function": "ฟังก์ชัน", "procedure": "โพรซีเยอร์", "trigger": "ทริกเกอร์", "event": "อีเวนต์"}
@@ -212,16 +225,17 @@ func (a *App) prepareTransfer(ctx context.Context, req TransferReq, src, dst *li
 	}
 	infos = parentsFirst(infos)
 
+	defSchema := map[db.Driver]string{db.Postgres: "public", db.MSSQL: "dbo"}[dd]
 	schemaOf := func(t *db.TableInfo) string {
 		switch {
-		case dd != db.Postgres:
+		case defSchema == "":
 			return ""
 		case x.same:
 			return t.Schema
 		case strings.TrimSpace(req.DstSchema) != "":
 			return strings.TrimSpace(req.DstSchema)
 		}
-		return "public"
+		return defSchema
 	}
 	// Names the destination will hold once the transfer is done, for foreign keys.
 	willExist := map[string]bool{}
@@ -256,7 +270,7 @@ func (a *App) prepareTransfer(ctx context.Context, req TransferReq, src, dst *li
 		if xt.action != "skip" {
 			willExist[key] = true
 		}
-		if dd == db.Postgres && xt.schema != "public" && xt.action != "skip" {
+		if defSchema != "" && xt.schema != defSchema && xt.action != "skip" {
 			schemas[xt.schema] = true
 		}
 		x.tables = append(x.tables, xt)
@@ -394,7 +408,7 @@ func (a *App) PlanTransfer(req TransferReq) (*TransferPlan, error) {
 		p.SQL = append(p.SQL, createDBPlan(dst, req.DstDB).Body...)
 	}
 	for _, s := range x.schemas {
-		p.SQL = append(p.SQL, "CREATE SCHEMA IF NOT EXISTS "+dst.d.Quote(s))
+		p.SQL = append(p.SQL, createSchemaSQL(dst.d, s))
 	}
 	for _, t := range x.tables {
 		obj := db.Object{Schema: t.schema, Name: t.t.Name, Kind: "table"}
@@ -481,6 +495,8 @@ func transferHeader(d db.Driver) []string {
 			"SET SESSION sql_mode = TRIM(BOTH ',' FROM CONCAT(@@SESSION.sql_mode, ',NO_AUTO_VALUE_ON_ZERO'))"}
 	case db.Postgres:
 		return []string{"SET client_encoding = 'UTF8'"}
+	case db.MSSQL:
+		return nil // foreign keys are added after the data
 	}
 	return []string{"PRAGMA foreign_keys = OFF"}
 }
@@ -543,7 +559,7 @@ func (a *App) StartTransfer(req TransferReq) (string, error) {
 		ddlTx := dst.cfg.Driver != db.MySQL // MySQL commits DDL on its own
 
 		for _, s := range x.schemas {
-			if err := sink.exec(ctx, []string{"CREATE SCHEMA IF NOT EXISTS " + dst.d.Quote(s)}, nil, false); err != nil {
+			if err := sink.exec(ctx, []string{createSchemaSQL(dst.d, s)}, nil, false); err != nil {
 				return err
 			}
 		}
@@ -677,8 +693,19 @@ func (a *App) copyRows(ctx context.Context, x *xfer, sink *xsink, t *xferTable, 
 	}
 
 	maxParams, batchBytes := 30000, 16<<20
-	if dst.cfg.Driver == db.SQLite {
+	switch dst.cfg.Driver {
+	case db.SQLite:
 		maxParams = 900
+	case db.MSSQL:
+		maxParams = 2000 // SQL Server takes at most 2100 parameters
+	}
+	// Explicit values for an IDENTITY column need IDENTITY_INSERT, which is
+	// per session: each batch turns it on and off again.
+	var identOn, identOff string
+	if ii, ok := dst.d.(interface {
+		IdentityInsert(*db.TableInfo) (string, string)
+	}); ok {
+		identOn, identOff = ii.IdentityInsert(dt)
 	}
 	if !dst.ex.Stateful() {
 		batchBytes = 2 << 20 // PHP hosts often accept only 8 MB per request
@@ -707,6 +734,10 @@ func (a *App) copyRows(ctx context.Context, x *xfer, sink *xsink, t *xferTable, 
 		for _, p := range params {
 			n += int64(len(p) / len(names))
 		}
+		if identOn != "" {
+			sqls = append(append([]string{identOn}, sqls...), identOff)
+			params = append(append([][]any{nil}, params...), nil)
+		}
 		err := sink.exec(ctx, sqls, params, true)
 		sqls, params, size = sqls[:0], params[:0], 0
 		if err != nil {
@@ -729,19 +760,27 @@ func (a *App) copyRows(ctx context.Context, x *xfer, sink *xsink, t *xferTable, 
 			}
 			for _, c := range dt.Columns {
 				i, ok := byName[strings.ToLower(c.Name)]
-				if !ok || c.Generated != "" {
+				if !ok || c.Generated != "" || serverStamped(dst.cfg.Driver, c) {
 					continue
 				}
 				delete(byName, strings.ToLower(c.Name))
 				names = append(names, dst.d.Quote(c.Name))
 				srcIdx = append(srcIdx, i)
-				convs = append(convs, t.conv[strings.ToLower(c.Name)])
+				cv := t.conv[strings.ToLower(c.Name)]
+				if db.IsBinaryColumn(dst.cfg.Driver, c.Type) {
+					if prev := cv; prev != nil {
+						cv = func(v any) any { return db.AsBinary(prev(v)) }
+					} else {
+						cv = db.AsBinary
+					}
+				}
+				convs = append(convs, cv)
 				if dst.cfg.Driver == db.Postgres && strings.Contains(c.Extra, "ALWAYS AS IDENTITY") {
 					overriding = " OVERRIDING SYSTEM VALUE"
 				}
 			}
 			for n, i := range byName {
-				if col, ok := findColumn(t.t, r.Columns[i].Name); !ok || col.Generated == "" {
+				if col, ok := findColumn(t.t, r.Columns[i].Name); !ok || (col.Generated == "" && !serverStamped(src.cfg.Driver, col)) {
 					missing = append(missing, n)
 				}
 			}

@@ -1,6 +1,7 @@
 # DBX — จัดการฐานข้อมูลบน Linux
 
-โปรแกรมจัดการ MySQL / MariaDB, PostgreSQL และ SQLite แบบเดียวกับ Navicat
+โปรแกรมจัดการ MySQL / MariaDB, PostgreSQL, SQLite และ Microsoft SQL Server แบบเดียวกับ Navicat
+และใช้เป็นตัวแก้ไฟล์ `.sql` ได้ (คลิกขวาที่ไฟล์ › เปิดด้วย DBX)
 ต่อฐานข้อมูลได้ 3 ทาง:
 
 | ทาง | ใช้เมื่อ |
@@ -43,6 +44,24 @@
     - โอนได้เฉพาะตาราง วิว โพรซีเยอร์ และทริกเกอร์จะถูกข้าม (ชนิดเดียวกันโอนได้ทั้งหมด)
     - ค่าเริ่มต้นที่เป็นนิพจน์เฉพาะของฐานข้อมูล, CHECK และดัชนีพิเศษ (FULLTEXT, GIN ฯลฯ) จะไม่ถูกสร้าง หน้าตรวจสอบจะบอกรายการเหล่านี้ไว้
   - ผ่าน PHP tunnel ได้ทั้งต้นทางและปลายทาง แต่ช้ากว่าการต่อตรง ปลายทางต้องเป็น tunnel ที่ไม่ใช่อ่านอย่างเดียว และ tunnel ที่ผูกกับฐานข้อมูลเดียวจะโอนเข้าได้เฉพาะฐานข้อมูลนั้น
+- **เครื่องมือบำรุงรักษา** — คลิกขวาที่ฐานข้อมูลหรือตาราง › **เครื่องมือ…** หรือปุ่ม **เครื่องมือ** ด้านบน
+  - หน้าต่างเดียว: เลือกเครื่องมือ เลือกตาราง (เห็นขนาด แถว พื้นที่ว่างที่คืนได้ engine/collation ของแต่ละตาราง) ดู SQL ก่อนรัน แล้วรันทีละตารางพร้อมผลของแต่ละตาราง หยุดกลางทางได้
+  - MySQL / MariaDB: CHECK, REPAIR, สร้างตารางใหม่ (FORCE), CHECKSUM, OPTIMIZE, ANALYZE, เปลี่ยน storage engine, เปลี่ยนชุดอักขระ/collation (แปลงข้อมูล หรือเฉพาะค่าเริ่มต้นของตาราง), ROW_FORMAT, รีเซ็ต AUTO_INCREMENT, TRUNCATE (ปิด foreign key ระหว่างล้างได้), DELETE ทุกแถว, collation ของฐานข้อมูล
+  - PostgreSQL: VACUUM / VACUUM ANALYZE, VACUUM FULL, ANALYZE, REINDEX, เปลี่ยนเจ้าของ, ย้าย tablespace, เปลี่ยน collation ของคอลัมน์ข้อความ, รีเซ็ต sequence ให้ต่อจากค่าสูงสุด, TRUNCATE (RESTART IDENTITY / CASCADE), DELETE ทุกแถว และแบบทั้งฐานข้อมูล
+  - SQLite: integrity_check, foreign_key_check, REINDEX, ANALYZE, VACUUM (บีบอัดไฟล์), quick_check, PRAGMA optimize, wal_checkpoint, เปลี่ยน journal mode, auto_vacuum, รีเซ็ต AUTOINCREMENT, ล้างข้อมูล
+  - SQL Server: DBCC CHECKTABLE / CHECKDB, REBUILD / REORGANIZE ดัชนี, UPDATE STATISTICS, DATA_COMPRESSION, รีเซ็ต IDENTITY, TRUNCATE, DELETE, SHRINKDATABASE, sp_updatestats, recovery model, collation ของฐานข้อมูล
+  - เครื่องมือที่ลบข้อมูลจะเริ่มโดยไม่ติ๊กตารางใดไว้ การเชื่อมต่อ PRODUCTION ต้องพิมพ์ชื่อฐานข้อมูลก่อนรันเครื่องมือที่ลบข้อมูลหรือล็อกตาราง การเชื่อมต่ออ่านอย่างเดียวใช้ได้เฉพาะเครื่องมือตรวจสอบ
+- **ตัวแก้ไฟล์ SQL** — เปิดไฟล์ `.sql` จากภายนอกมาแก้ในตัวแก้เดียวกับหน้าคิวรี
+  - เปิดได้จาก: คลิกขวาที่ไฟล์ในตัวจัดการไฟล์ › **เปิดด้วย DBX**, `dbx ไฟล์.sql`, ลากไฟล์มาวางบนหน้าต่าง, ปุ่ม **เปิดไฟล์** (Ctrl+O) หรือรายการ **ไฟล์ SQL ล่าสุด** ในหน้าแรก
+  - ถ้า DBX เปิดอยู่แล้ว ไฟล์จะเปิดเป็นแท็บใหม่ในหน้าต่างเดิม และผูกกับการเชื่อมต่อ/ฐานข้อมูลที่กำลังใช้อยู่ ทำให้เติมชื่อตารางและคอลัมน์ได้ทันที (เปลี่ยนการเชื่อมต่อได้จากแถบเครื่องมือของแท็บ หรือเปิดแบบยังไม่ผูกก็ได้)
+  - Ctrl+S บันทึกกลับไฟล์เดิม, Ctrl+Shift+S บันทึกเป็นไฟล์ใหม่, Ctrl+Shift+F จัดรูปแบบ SQL ตามภาษาของฐานข้อมูล, Ctrl+/ คอมเมนต์, Ctrl+F ค้นหาและแทนที่ในไฟล์
+  - ปิดหน้าต่างโปรแกรมขณะมีแท็บที่ยังไม่บันทึก จะถามทีละแท็บก่อน และตัดการเชื่อมต่อแล้วแท็บไฟล์ยังเปิดอยู่
+- **SQL Server** — ต่อตรง ผ่าน SSH หรือผ่าน PHP tunnel (ต้องมี `pdo_sqlsrv` บนโฮสต์)
+  - ใช้ SQL Server authentication (เช่น `sa`) ชื่อ instance ใส่เป็น `เครื่อง\INSTANCE`
+  - TLS: เครื่องเดียวกัน/ผ่าน SSH ไม่เข้ารหัสโดยอัตโนมัติ, เครื่องอื่นตรวจใบรับรองเต็มรูปแบบ — เซิร์ฟเวอร์ที่ใช้ใบรับรองที่ลงนามเอง เลือก “เข้ารหัส TLS แต่ไม่ตรวจใบรับรอง” หรือระบุไฟล์ CA
+  - หน้าคิวรีรู้จัก `GO` และส่ง batch ที่มีตัวแปร `@x`, `IF`/`BEGIN…END` หรือคำสั่งสร้าง procedure/function/trigger/view ไปทั้งก้อน ผลลัพธ์หลายชุดแสดงเป็นหลายแท็บ
+  - "โหลดเพิ่ม" ใช้ได้กับคิวรีที่มี `ORDER BY` (SQL Server แบ่งหน้าได้เฉพาะผลที่เรียงลำดับ) คิวรีอื่นแสดงตามจำนวนแถวที่ตั้งไว้
+  - ตัวออกแบบตาราง: เปลี่ยนชื่อ/ชนิด/NULL/ค่าเริ่มต้น/คำอธิบาย ดัชนี และคีย์หลักได้ แต่เพิ่มหรือเอา IDENTITY ออกจากคอลัมน์เดิมและย้ายลำดับคอลัมน์ไม่ได้ (ข้อจำกัดของ SQL Server)
 - **กันพลาด**
   - คำสั่ง `DELETE` หรือ `UPDATE` ที่ไม่มี `WHERE` และคำสั่ง `DROP` / `TRUNCATE` ต้องยืนยันก่อน
   - การลบฐานข้อมูลต้องพิมพ์ชื่อให้ตรง
@@ -57,7 +76,8 @@
 ```bash
 sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev   # Debian/Ubuntu
 make            # build หน้าจอ แล้ว build โปรแกรมไว้ที่ build/dbx
-make install    # คัดลอกไปที่ ~/.local/bin/dbx และเพิ่มไอคอนในเมนูโปรแกรม
+make install    # คัดลอกไปที่ ~/.local/bin/dbx เพิ่มไอคอนในเมนูโปรแกรม และเพิ่ม “เปิดด้วย DBX” ให้ไฟล์ .sql
+make sql-default  # (ไม่บังคับ) ให้ดับเบิลคลิกไฟล์ .sql แล้วเปิดด้วย DBX
 ```
 
 ถ้าดิสโทรมีแค่ webkit2gtk-4.0 ให้ใช้ `make TAGS=desktop,production`
@@ -66,6 +86,7 @@ make install    # คัดลอกไปที่ ~/.local/bin/dbx และ�
 
 ```bash
 dbx                         # เปิดหน้าต่างโปรแกรม
+dbx report.sql other.sql    # เปิดไฟล์ในตัวแก้ (ถ้าเปิดอยู่แล้วจะเปิดในหน้าต่างเดิม)
 dbx serve                   # เปิดในเบราว์เซอร์แทน (ฟังเฉพาะ 127.0.0.1)
 dbx serve -port 8765 -open=false
 dbx tunnel -driver mysql -host localhost -user reporter -database shop -days 1 -o tunnel.php
@@ -83,6 +104,9 @@ dbx version
 | Ctrl+Enter | รันคำสั่งที่เคอร์เซอร์อยู่ หรือส่วนที่เลือก |
 | Ctrl+Shift+Enter / F5 | รันทุกคำสั่ง |
 | Ctrl+S | บันทึกข้อมูล โครงสร้าง หรือไฟล์ SQL |
+| Ctrl+O | เปิดไฟล์ SQL |
+| Ctrl+Shift+S | บันทึกไฟล์ SQL เป็นไฟล์ใหม่ |
+| Ctrl+Shift+F | จัดรูปแบบ SQL (ส่วนที่เลือกหรือทั้งหมด) |
 | Ctrl+0 | ตั้งช่องที่เลือกเป็น NULL |
 | Shift+Enter | แก้ข้อความยาวในหน้าต่างใหญ่ |
 | Ctrl+Z | ย้อนการแก้ในตาราง |
@@ -154,6 +178,8 @@ frontend/src/         หน้าจอ (JavaScript ล้วน + CodeMirror, 
 - `make test` — unit test
 - `make it DBX_MYSQL=127.0.0.1:3306 DBX_PG=127.0.0.1:5432` — integration test กับเซิร์ฟเวอร์จริง
   - ทดสอบทั้งต่อตรงและผ่าน tunnel (`php -S`) ทั้ง 3 ฐานข้อมูล
-  - รวมการโอนข้อมูลทุกคู่ต้นทาง/ปลายทาง (สร้างฐานข้อมูลชื่อ `dbx_xf_*` บนเซิร์ฟเวอร์ทดสอบ)
+  - รวมการโอนข้อมูลทุกคู่ต้นทาง/ปลายทาง (สร้างฐานข้อมูลชื่อ `dbx_xf_*` บนเซิร์ฟเวอร์ทดสอบ) และเครื่องมือบำรุงรักษาทุกตัว (`dbx_mt`)
+  - SQL Server: เพิ่ม `DBX_MSSQL=127.0.0.1:1433` และตั้งรหัสผ่าน `sa` ใน environment เป็น `DBX_MSSQL_PW` (`DBX_MSSQL_TUNNEL=1` ทดสอบผ่าน tunnel ด้วย ต้องมี pdo_sqlsrv)
+    - ใช้คอนเทนเนอร์ได้ เช่น `docker run -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=… -p 127.0.0.1:1433:1433 mcr.microsoft.com/mssql/server:2022-latest`
   - ผู้ใช้ทดสอบ: MySQL `dbx`/`dbx`, PostgreSQL `postgres`/`dbx`
 - ตอนทดสอบให้ตั้ง `DBX_HOME=<โฟลเดอร์ชั่วคราว> DBX_SECRETS=file` จะได้ไม่แตะการเชื่อมต่อและ keyring จริง

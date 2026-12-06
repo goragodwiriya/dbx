@@ -23,7 +23,7 @@ func BuildChange(d Dialect, db string, t *TableInfo, id RowIdent, c Change) (Stm
 		for _, col := range t.Columns {
 			if v, ok := c.Values[col.Name]; ok {
 				cols = append(cols, d.Quote(col.Name))
-				params = append(params, v)
+				params = append(params, cellFor(d, col, v))
 			}
 		}
 		if len(cols) == 0 {
@@ -39,25 +39,30 @@ func BuildChange(d Dialect, db string, t *TableInfo, id RowIdent, c Change) (Stm
 		if err != nil {
 			return Stmt{}, err
 		}
-		suffix := ""
-		if id.Kind == "all" && d.Driver() == MySQL {
-			suffix = " LIMIT 1"
+		suffix, top := "", ""
+		if id.Kind == "all" {
+			switch d.Driver() {
+			case MySQL:
+				suffix = " LIMIT 1"
+			case MSSQL:
+				top = " TOP (1)"
+			}
 		}
 		if c.Op == "delete" {
-			return Stmt{SQL: "DELETE FROM " + ref + " WHERE " + where + suffix, Params: wp}, nil
+			return Stmt{SQL: "DELETE" + top + " FROM " + ref + " WHERE " + where + suffix, Params: wp}, nil
 		}
 		var sets []string
 		var params []any
 		for _, col := range t.Columns {
 			if v, ok := c.Values[col.Name]; ok {
 				sets = append(sets, d.Quote(col.Name)+" = ?")
-				params = append(params, v)
+				params = append(params, cellFor(d, col, v))
 			}
 		}
 		if len(sets) == 0 {
 			return Stmt{}, errors.New("ไม่มีค่าที่เปลี่ยน")
 		}
-		return Stmt{SQL: "UPDATE " + ref + " SET " + strings.Join(sets, ", ") + " WHERE " + where + suffix, Params: append(params, wp...)}, nil
+		return Stmt{SQL: "UPDATE" + top + " " + ref + " SET " + strings.Join(sets, ", ") + " WHERE " + where + suffix, Params: append(params, wp...)}, nil
 	}
 	return Stmt{}, fmt.Errorf("ไม่รู้จักการแก้ไขชนิด %q", c.Op)
 }
@@ -89,6 +94,15 @@ func locate(d Dialect, id RowIdent, key map[string]any) (string, []any, error) {
 		return strings.Join(parts, " AND "), params, nil
 	}
 	return "", nil, errors.New(firstNonEmpty(id.Reason, "ตารางนี้แก้ไขรายแถวไม่ได้"))
+}
+
+// cellFor adapts a grid value to its column: text typed into a SQL Server
+// binary column is sent as bytes.
+func cellFor(d Dialect, col ColumnInfo, v any) any {
+	if IsBinaryColumn(d.Driver(), col.Type) {
+		return AsBinary(DecodeCell(v))
+	}
+	return v
 }
 
 func firstNonEmpty(s ...string) string {

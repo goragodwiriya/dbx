@@ -26,10 +26,16 @@ export function connect(id) {
   if (state.live.has(id)) return Promise.resolve(state.live.get(id));
   if (connecting.has(id)) return connecting.get(id);
   const p = call('Connect', id).then((r) => {
+    connecting.delete(id);
     state.live.set(id, r);
     emit('live', id);
     return r;
-  }).finally(() => connecting.delete(id));
+  }).finally(() => {
+    if (connecting.get(id) === p) {
+      connecting.delete(id);
+      emit('live', id); // a failed attempt: drop the spinner
+    }
+  });
   connecting.set(id, p);
   emit('connecting', id);
   return p;
@@ -66,8 +72,16 @@ export function setting(key, def) {
 /** SQL identifier quoting per engine, for text the UI writes for the user. */
 export function quoteIdent(driver, name) {
   if (driver === 'mysql') return '`' + name.replace(/`/g, '``') + '`';
+  if (driver === 'mssql') return '[' + name.replace(/]/g, ']]') + ']';
   return '"' + name.replace(/"/g, '""') + '"';
 }
+
+/** Engines that keep tables in schemas, and the schema left unnamed. */
+export const defaultSchema = { postgres: 'public', mssql: 'dbo' };
+export const hasSchemas = (driver) => !!defaultSchema[driver];
+export const isDefaultSchema = (s) => !s || s === 'public' || s === 'dbo';
+/** schema.name for display, leaving out the default schema. */
+export const displayName = (o) => (isDefaultSchema(o.schema) ? '' : o.schema + '.') + o.name;
 
 export function quoteLit(v) {
   if (v === null || v === undefined) return 'NULL';
@@ -79,7 +93,7 @@ const RESERVED = new Set(('all alter analyze and any array as asc between both b
 
 export function qualified(driver, schema, name) {
   const q = (n) => (/^[a-z_][a-z0-9_]*$/.test(n) && !RESERVED.has(n) ? n : quoteIdent(driver, n));
-  if (driver === 'postgres' && schema && schema !== 'public') return q(schema) + '.' + q(name);
+  if (hasSchemas(driver) && schema && schema !== defaultSchema[driver]) return q(schema) + '.' + q(name);
   return q(name);
 }
 
@@ -87,4 +101,5 @@ export const systemDatabases = {
   mysql: ['information_schema', 'mysql', 'performance_schema', 'sys'],
   postgres: ['template0', 'template1'],
   sqlite: [],
+  mssql: ['master', 'model', 'msdb', 'tempdb'],
 };

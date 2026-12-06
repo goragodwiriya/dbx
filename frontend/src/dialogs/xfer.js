@@ -5,7 +5,7 @@ import { h, clear, fmtNum, driverName } from '../util.js';
 import { icon, kindIco } from '../icons.js';
 import { call } from '../api.js';
 import { modal, chk, select, toast, fail } from '../ui.js';
-import { state, conn, live, connect, systemDatabases } from '../state.js';
+import { state, conn, live, connect, systemDatabases, defaultSchema, displayName } from '../state.js';
 import * as tree from '../tree.js';
 import { watch } from './jobs.js';
 
@@ -45,6 +45,7 @@ export async function transferDialog(o = {}) {
   const dstDB = select([], '', () => drawDst());
   const newName = h('input.inp', { placeholder: 'ชื่อฐานข้อมูลใหม่', spellcheck: false, style: { flex: '1' } });
   const schema = h('input.inp', { value: 'public', spellcheck: false, style: { width: '140px' } });
+  schema.oninput = () => { schema.dataset.touched = '1'; };
   const dstExtra = h('div.row', { style: { gap: '6px', flexWrap: 'wrap' } });
   const listEl = h('div.list', { style: { maxHeight: '220px' } });
   const hint = h('div');
@@ -126,7 +127,10 @@ export async function transferDialog(o = {}) {
   function drawDst() {
     clear(dstExtra);
     if (dstDB.value === NEW) dstExtra.append(newName);
-    if (D().driver === 'postgres' && S().driver !== 'postgres') dstExtra.append(h('span.muted', 'schema'), schema);
+    if (defaultSchema[D().driver] && S().driver !== D().driver) {
+      if (!schema.dataset.touched) schema.value = defaultSchema[D().driver];
+      dstExtra.append(h('span.muted', 'schema'), schema);
+    }
     drawHint();
   }
 
@@ -153,7 +157,7 @@ export async function transferDialog(o = {}) {
     for (const x of (list || []).filter((x) => KIND_LABEL[x.kind])) {
       const key = (x.schema || '') + '.' + x.name + '.' + x.kind;
       const cb = h('input', { type: 'checkbox', checked: only ? only.has(key) : true });
-      const row = h('label.li', cb, kindIco(x.kind), h('span.grow', (x.schema && x.schema !== 'public' ? x.schema + '.' : '') + x.name), h('span.muted', { style: { fontSize: '11px' } }, KIND_LABEL[x.kind]));
+      const row = h('label.li', cb, kindIco(x.kind), h('span.grow', displayName(x)), h('span.muted', { style: { fontSize: '11px' } }, KIND_LABEL[x.kind]));
       boxes.push({ cb, x, row });
       listEl.append(row);
     }
@@ -238,7 +242,7 @@ function review(req, plan) {
   const tb = h('tbody');
   for (const it of plan.items) {
     const [text, cls] = ACTION[it.action] || [it.action, ''];
-    const nm = (it.object.schema && it.object.schema !== 'public' ? it.object.schema + '.' : '') + it.object.name;
+    const nm = displayName(it.object);
     tb.append(h('tr',
       h('td', kindIco(it.object.kind), ' ', nm),
       h('td', h('span', { class: cls }, text)),

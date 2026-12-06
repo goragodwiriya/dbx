@@ -81,6 +81,16 @@ func itTargets(t *testing.T) []target {
 		ct.Via, ct.HTTP = ViaHTTP, HTTPConfig{URL: url}
 		out = append(out, target{"pg-tunnel", ct, Secrets{Password: "dbx", TunnelKey: key}, "dbx_it_pgt"})
 	}
+	if os.Getenv("DBX_MSSQL") != "" {
+		h, p := hp("DBX_MSSQL")
+		c := ConnConfig{Driver: MSSQL, Via: ViaDirect, Host: h, Port: p, User: "sa"}
+		out = append(out, target{"mssql", c, Secrets{Password: os.Getenv("DBX_MSSQL_PW")}, "dbx_it_ms"})
+		if os.Getenv("DBX_MSSQL_TUNNEL") != "" {
+			ct := c
+			ct.Via, ct.HTTP = ViaHTTP, HTTPConfig{URL: url}
+			out = append(out, target{"mssql-tunnel", ct, Secrets{Password: os.Getenv("DBX_MSSQL_PW"), TunnelKey: key}, "dbx_it_mst"})
+		}
+	}
 	sq := ConnConfig{Driver: SQLite, Via: ViaDirect, Path: filepath.Join(dir, "it.sqlite")}
 	os.WriteFile(sq.Path, nil, 0o644)
 	out = append(out, target{"sqlite", sq, Secrets{}, "main"})
@@ -148,14 +158,19 @@ func suite(t *testing.T, tg target) {
 	d := NewDialect(tg.cfg.Driver, Str(ver.Rows[0][0]))
 	t.Logf("server %s", Str(ver.Rows[0][0]))
 	db := tg.db
+	dropDB := func() {
+		for _, s := range d.DropDatabase(db).Body {
+			ex.Exec(ctx, "", []Stmt{{SQL: s}}, ExecOptions{})
+		}
+	}
 	if tg.cfg.Driver != SQLite {
-		ex.Exec(ctx, "", []Stmt{{SQL: d.DropDatabase(db).Body[0]}}, ExecOptions{})
+		dropDB()
 		runPlan(t, ctx, ex, "", d.CreateDatabase(db, map[Driver]string{MySQL: "utf8mb4"}[tg.cfg.Driver], ""))
 		defer func() {
 			if r, ok := ex.(interface{ Release(string) }); ok {
 				r.Release(db)
 			}
-			ex.Exec(ctx, "", []Stmt{{SQL: d.DropDatabase(db).Body[0]}}, ExecOptions{})
+			dropDB()
 		}()
 		dbs, err := d.Databases(ctx, ex)
 		must(t, err)
@@ -167,7 +182,10 @@ func suite(t *testing.T, tg target) {
 		MySQL:    {"int", "varchar(100)", "decimal(10,2)", "text", "blob", "timestamp"},
 		Postgres: {"integer", "varchar(100)", "numeric(10,2)", "text", "bytea", "timestamp"},
 		SQLite:   {"INTEGER", "VARCHAR(100)", "DECIMAL(10,2)", "TEXT", "BLOB", "TIMESTAMP"},
+		MSSQL:    {"int", "nvarchar(100)", "decimal(10,2)", "nvarchar(max)", "varbinary(max)", "datetime2"},
 	}[tg.cfg.Driver]
+	// PostgreSQL and SQL Server add columns at the end only.
+	appendOnly := tg.cfg.Driver == Postgres || tg.cfg.Driver == MSSQL
 	def := func(s string) *string { return &s }
 	design := TableDesign{Name: "items", Comment: "สินค้า", Columns: []ColumnDesign{
 		{ColumnInfo: ColumnInfo{Name: "id", Type: types[0], PK: true, AutoIncrement: true}},
@@ -248,10 +266,10 @@ func suite(t *testing.T, tg target) {
 	old := ti
 	nd := designFromTable(old)
 	nd.Columns[1].Name = "title"
-	nd.Columns[2].Type = map[Driver]string{MySQL: "decimal(12,3)", Postgres: "numeric(12,3)", SQLite: "DECIMAL(12,3)"}[tg.cfg.Driver]
+	nd.Columns[2].Type = map[Driver]string{MySQL: "decimal(12,3)", Postgres: "numeric(12,3)", SQLite: "DECIMAL(12,3)", MSSQL: "decimal(12,3)"}[tg.cfg.Driver]
 	nd.Columns = append(nd.Columns[:3], nd.Columns[4:]...) // drop note
 	qty := ColumnDesign{ColumnInfo: ColumnInfo{Name: "qty", Type: types[0], Default: def("0")}}
-	if tg.cfg.Driver == Postgres {
+	if appendOnly {
 		nd.Columns = append(nd.Columns, qty)
 	} else {
 		nd.Columns = append([]ColumnDesign{nd.Columns[0], qty}, nd.Columns[1:]...)
@@ -268,11 +286,11 @@ func suite(t *testing.T, tg target) {
 	for _, c := range ti.Columns {
 		names = append(names, c.Name)
 	}
-	want := map[Driver]string{MySQL: "id,qty,title,price,data,created", Postgres: "id,title,price,data,created,qty", SQLite: "id,qty,title,price,data,created"}[tg.cfg.Driver]
+	want := map[Driver]string{MySQL: "id,qty,title,price,data,created", Postgres: "id,title,price,data,created,qty", SQLite: "id,qty,title,price,data,created", MSSQL: "id,title,price,data,created,qty"}[tg.cfg.Driver]
 	if strings.Join(names, ",") != want {
 		t.Fatalf("after alter columns %v want %s", names, want)
 	}
-	if !strings.Contains(strings.ToLower(ti.Columns[3-boolInt(tg.cfg.Driver == Postgres)].Type), "12,3") {
+	if !strings.Contains(strings.ToLower(ti.Columns[3-boolInt(appendOnly)].Type), "12,3") {
 		t.Fatalf("price type %+v", ti.Columns)
 	}
 	page, err = Query(ctx, ex, db, d.SelectPage(db, ti, d.Identity(ti), "", []Order{{Col: "id"}}, 10, 0))
@@ -356,9 +374,9 @@ func suite(t *testing.T, tg target) {
 
 	// sessions keep state on direct connections
 	if ex.Stateful() {
-		_, err := ex.Exec(ctx, db, []Stmt{{SQL: map[Driver]string{MySQL: "SET @dbx = 42", Postgres: "CREATE TEMP TABLE dbx_tmp AS SELECT 42 AS v", SQLite: "CREATE TEMP TABLE dbx_tmp AS SELECT 42 AS v"}[tg.cfg.Driver]}}, ExecOptions{Session: "s1"})
+		_, err := ex.Exec(ctx, db, []Stmt{{SQL: map[Driver]string{MySQL: "SET @dbx = 42", Postgres: "CREATE TEMP TABLE dbx_tmp AS SELECT 42 AS v", SQLite: "CREATE TEMP TABLE dbx_tmp AS SELECT 42 AS v", MSSQL: "SELECT 42 AS v INTO #dbx_tmp"}[tg.cfg.Driver]}}, ExecOptions{Session: "s1"})
 		must(t, err)
-		r, err := ex.Exec(ctx, db, []Stmt{{SQL: map[Driver]string{MySQL: "SELECT @dbx", Postgres: "SELECT v FROM dbx_tmp", SQLite: "SELECT v FROM dbx_tmp"}[tg.cfg.Driver]}}, ExecOptions{Session: "s1"})
+		r, err := ex.Exec(ctx, db, []Stmt{{SQL: map[Driver]string{MySQL: "SELECT @dbx", Postgres: "SELECT v FROM dbx_tmp", SQLite: "SELECT v FROM dbx_tmp", MSSQL: "SELECT v FROM #dbx_tmp"}[tg.cfg.Driver]}}, ExecOptions{Session: "s1"})
 		must(t, err)
 		if r[0].Error != "" || len(r[0].Rows) != 1 || Str(r[0].Rows[0][0]) != "42" {
 			t.Fatalf("session state lost: %+v", r[0])

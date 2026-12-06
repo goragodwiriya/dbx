@@ -128,17 +128,30 @@ func (a *App) Run(req RunReq) (*RunResult, error) {
 		if rs.Rows == nil && rs.HasRows {
 			rs.Rows = [][]any{}
 		}
+		sets := rs.Sets
+		rs.Sets = nil
 		out.Results = append(out.Results, rs)
+		// More result sets of the same batch (SQL Server) show as more results.
+		for _, x := range sets {
+			if x.Rows == nil {
+				x.Rows = [][]any{}
+			}
+			out.Results = append(out.Results, RunStmt{StmtResult: x, Start: rs.Start, End: rs.End, Original: p.SQL, Limit: limit})
+		}
 		hist = append(hist, store.HistoryItem{Time: time.Now(), Conn: req.Conn, DB: req.DB, SQL: p.SQL, Ms: r.Ms, Error: r.Error, Rows: len(r.Rows)})
 		if db.Danger(p.SQL, drv) == "ddl" || db.Danger(p.SQL, drv) == "drop" {
 			l.forget(req.DB)
 		}
 	}
-	if l.cfg.HistoryMode == "on" || (l.cfg.HistoryMode == "" && l.cfg.Env != "prod") {
+	if l.keepHistory() {
 		a.store.AddHistory(hist...)
 	}
-	if hasUse && drv == db.MySQL && l.ex.Stateful() {
-		if r, err := l.ex.Exec(context.Background(), "", []db.Stmt{{SQL: "SELECT DATABASE()"}}, db.ExecOptions{Session: session}); err == nil && len(r) > 0 && len(r[0].Rows) > 0 {
+	if hasUse && (drv == db.MySQL || drv == db.MSSQL) && l.ex.Stateful() {
+		q := "SELECT DATABASE()"
+		if drv == db.MSSQL {
+			q = "SELECT DB_NAME()"
+		}
+		if r, err := l.ex.Exec(context.Background(), "", []db.Stmt{{SQL: q}}, db.ExecOptions{Session: session}); err == nil && len(r) > 0 && len(r[0].Rows) > 0 {
 			out.DB = db.Str(r[0].Rows[0][0])
 		}
 	}
@@ -347,7 +360,7 @@ func (a *App) SaveChanges(req ChangesReq) (*ChangesResult, error) {
 	for _, s := range out.SQL {
 		hist = append(hist, store.HistoryItem{Time: time.Now(), Conn: req.Conn, DB: req.DB, SQL: s})
 	}
-	if l.cfg.HistoryMode == "on" || (l.cfg.HistoryMode == "" && l.cfg.Env != "prod") {
+	if l.keepHistory() {
 		a.store.AddHistory(hist...)
 	}
 	return out, nil

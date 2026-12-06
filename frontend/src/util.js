@@ -99,5 +99,5 @@ export function plural(n, word) {
   return fmtNum(n) + ' ' + word;
 }
 
-export const driverName = { mysql: 'MySQL / MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite' };
+export const driverName = { mysql: 'MySQL / MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'SQL Server' };
 export const viaName = { direct: 'ต่อตรง', ssh: 'SSH', http: 'HTTP tunnel' };

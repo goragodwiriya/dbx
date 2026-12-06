@@ -15,6 +15,7 @@ const (
 	MySQL    Driver = "mysql"
 	Postgres Driver = "postgres"
 	SQLite   Driver = "sqlite"
+	MSSQL    Driver = "mssql" // Microsoft SQL Server
 )
 
 // Transport names how the app reaches the database.
@@ -121,6 +122,9 @@ type StmtResult struct {
 	InsertID int64    `json:"insertId"`
 	Error    string   `json:"error,omitempty"`
 	Ms       float64  `json:"ms"`
+	// Sets holds further result sets of the same statement (a SQL Server
+	// batch can return several).
+	Sets []StmtResult `json:"sets,omitempty"`
 }
 
 // Executor carries statements to one server. Every implementation (direct,

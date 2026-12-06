@@ -140,9 +140,16 @@ func isIdentByte(c byte) bool {
 }
 
 // Split breaks a script into statements, honouring each engine's quoting and
-// comment rules, PostgreSQL dollar quotes and the mysql DELIMITER command.
+// comment rules, PostgreSQL dollar quotes, the mysql DELIMITER command and
+// SQL Server's GO batches.
 func Split(src string, d Driver) []Piece {
-	o := optsFor(d)
+	if d == MSSQL {
+		return splitMSSQL(src)
+	}
+	return splitWith(src, optsFor(d))
+}
+
+func splitWith(src string, o lexOpts) []Piece {
 	delim := ";"
 	var out []Piece
 	cs, ce := -1, -1 // content start/end of the statement being collected
@@ -198,6 +205,114 @@ func Split(src string, d Driver) []Piece {
 	}
 	flush()
 	return out
+}
+
+// splitMSSQL cuts a T-SQL script at GO lines first. Inside a batch it splits
+// at semicolons, unless the batch must reach the server whole: a routine,
+// trigger or view definition, control flow, or @variables (they live only
+// for one batch).
+func splitMSSQL(src string) []Piece {
+	o := optsFor(MSSQL)
+	var out []Piece
+	for _, b := range goBatches(src, o) {
+		ps := splitWith(src[b[0]:b[1]], o)
+		for i := range ps {
+			ps[i].Start += b[0]
+			ps[i].End += b[0]
+		}
+		if len(ps) > 1 && keepBatch(src[ps[0].Start:ps[len(ps)-1].End], o) {
+			first, last := ps[0], ps[len(ps)-1]
+			ps = []Piece{{SQL: src[first.Start:last.End], Start: first.Start, End: last.End}}
+		}
+		out = append(out, ps...)
+	}
+	return out
+}
+
+// goBatches returns the [start, end) ranges between GO lines.
+func goBatches(src string, o lexOpts) [][2]int {
+	var out [][2]int
+	start, lineStart := 0, true
+	for i := 0; i < len(src); {
+		c := src[i]
+		switch {
+		case c == '\n':
+			lineStart = true
+			i++
+			continue
+		case c == ' ' || c == '\t' || c == '\r':
+			i++
+			continue
+		}
+		if lineStart && isGoLine(src, i) {
+			out = append(out, [2]int{start, i})
+			i = lineEnd(src, i)
+			start = i
+			continue
+		}
+		lineStart = false
+		if end, _ := o.skip(src, i); end >= 0 {
+			i = end
+			continue
+		}
+		i++
+	}
+	return append(out, [2]int{start, len(src)})
+}
+
+// isGoLine: GO alone on its line, maybe with a repeat count or a comment.
+func isGoLine(s string, i int) bool {
+	if len(s) < i+2 || !strings.EqualFold(s[i:i+2], "GO") {
+		return false
+	}
+	rest := strings.TrimSpace(s[i+2 : lineEnd(s, i)])
+	if strings.HasPrefix(rest, "--") {
+		return true
+	}
+	for _, r := range rest {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func keepBatch(text string, o lexOpts) bool {
+	toks := words(text, MSSQL)
+	if len(toks) > 1 && (toks[0].Up == "CREATE" || toks[0].Up == "ALTER") {
+		for _, t := range toks[1:min(len(toks), 4)] {
+			switch t.Up {
+			case "PROCEDURE", "PROC", "FUNCTION", "TRIGGER", "VIEW":
+				return true
+			}
+		}
+	}
+	if hasWord(toks, false, "DECLARE", "IF", "WHILE", "GOTO", "TRY", "CATCH", "RETURN", "BREAK", "CONTINUE") {
+		return true
+	}
+	for _, t := range toks {
+		if t.Up == "BEGIN" {
+			return true // a block; BEGIN TRAN alone is also fine to keep together
+		}
+	}
+	// @variables (but not @@functions such as @@ROWCOUNT)
+	for i := 0; i < len(text); {
+		if end, _ := o.skip(text, i); end >= 0 {
+			i = end
+			continue
+		}
+		if text[i] == '@' {
+			if i+1 < len(text) && text[i+1] == '@' {
+				i += 2
+				continue
+			}
+			if i+1 < len(text) && isIdentByte(text[i+1]) {
+				return true
+			}
+		}
+		i++
+	}
+	return false
 }
 
 func isDelimiterCmd(s string, i int) bool {
@@ -291,6 +406,17 @@ func ReturnsRows(sql string, d Driver) bool {
 	if len(toks) == 0 {
 		return false
 	}
+	if d == MSSQL {
+		// Asking for rows is harmless on SQL Server (statements without a
+		// result set just give none), but only plain DML reports a row count.
+		switch toks[0].Up {
+		case "INSERT", "UPDATE", "DELETE", "MERGE":
+			return hasWord(toks, true, "OUTPUT")
+		case "CREATE", "ALTER", "DROP", "TRUNCATE", "GRANT", "REVOKE", "DENY", "USE", "SET", "COMMIT", "ROLLBACK", "SAVE":
+			return false
+		}
+		return true
+	}
 	switch toks[0].Up {
 	case "SELECT", "SHOW", "WITH", "EXPLAIN", "DESCRIBE", "DESC", "PRAGMA", "VALUES", "TABLE", "CALL", "HELP":
 		return true
@@ -370,6 +496,13 @@ func AppendLimit(sql string, d Driver, limit, offset int) (string, bool) {
 	if hasWord(toks, true, "LIMIT", "FETCH", "OFFSET", "INTO", "FOR", "LOCK", "PROCEDURE") {
 		return sql, false
 	}
+	if d == MSSQL {
+		// SQL Server pages only ordered results (OFFSET … FETCH needs ORDER BY).
+		if !hasWord(toks, true, "ORDER") || hasWord(toks, false, "TOP") || hasWord(toks, true, "UNION", "EXCEPT", "INTERSECT") {
+			return sql, false
+		}
+		return sql + "\nOFFSET " + strconv.Itoa(offset) + " ROWS FETCH NEXT " + strconv.Itoa(limit) + " ROWS ONLY", true
+	}
 	out := sql + "\nLIMIT " + strconv.Itoa(limit)
 	if offset > 0 {
 		out += " OFFSET " + strconv.Itoa(offset)
@@ -401,6 +534,83 @@ func RebindDollar(sql string) string {
 		i++
 	}
 	return b.String()
+}
+
+// RebindAt turns ? placeholders into @p1, @p2 … for SQL Server. A nil
+// argument is written as the literal NULL instead: the driver would send it
+// as an nvarchar, which SQL Server refuses to convert to varbinary and others.
+func RebindAt(sql string, args []any) (string, []any) {
+	if !strings.Contains(sql, "?") {
+		return sql, args
+	}
+	o := optsFor(MSSQL)
+	var b strings.Builder
+	var out []any
+	k := 0
+	for i := 0; i < len(sql); {
+		if end, _ := o.skip(sql, i); end >= 0 {
+			b.WriteString(sql[i:end])
+			i = end
+			continue
+		}
+		if sql[i] == '?' {
+			if k < len(args) && args[k] == nil {
+				b.WriteString("NULL")
+			} else {
+				if k < len(args) {
+					out = append(out, args[k])
+				}
+				b.WriteString("@p" + strconv.Itoa(len(out)))
+			}
+			k++
+			i++
+			continue
+		}
+		b.WriteByte(sql[i])
+		i++
+	}
+	return b.String(), out
+}
+
+// InlineNulls writes nil arguments of a SQL Server statement as the literal
+// NULL and keeps ? for the rest (the PHP tunnel binds ? itself).
+func InlineNulls(sql string, args []any) (string, []any) {
+	has := false
+	for _, a := range args {
+		if DecodeCell(a) == nil {
+			has = true
+		}
+	}
+	if !has {
+		return sql, args
+	}
+	o := optsFor(MSSQL)
+	var b strings.Builder
+	var out []any
+	k := 0
+	for i := 0; i < len(sql); {
+		if end, _ := o.skip(sql, i); end >= 0 {
+			b.WriteString(sql[i:end])
+			i = end
+			continue
+		}
+		if sql[i] == '?' {
+			if k < len(args) && DecodeCell(args[k]) == nil {
+				b.WriteString("NULL")
+			} else {
+				if k < len(args) {
+					out = append(out, args[k])
+				}
+				b.WriteByte('?')
+			}
+			k++
+			i++
+			continue
+		}
+		b.WriteByte(sql[i])
+		i++
+	}
+	return b.String(), out
 }
 
 // UTF16ToByte converts an editor offset (UTF-16 units) to a byte offset.

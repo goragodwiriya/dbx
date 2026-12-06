@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	mssql "github.com/microsoft/go-mssqldb"
 	_ "modernc.org/sqlite"
 )
 
@@ -225,8 +227,66 @@ func (e *sqlExecutor) open(db string) (*sql.DB, error) {
 			opts += "&mode=ro&_pragma=query_only(1)"
 		}
 		return sql.Open("sqlite", "file:"+path+opts)
+	case MSSQL:
+		return e.openMSSQL(db)
 	}
 	return nil, fmt.Errorf("ไม่รู้จักชนิดฐานข้อมูล %q", e.cfg.Driver)
+}
+
+// dialerFunc lets the SQL Server driver dial through SSH like the others.
+type dialerFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+func (f dialerFunc) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return f(ctx, network, addr)
+}
+
+func (e *sqlExecutor) openMSSQL(db string) (*sql.DB, error) {
+	host := e.cfg.Host
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	q := url.Values{}
+	q.Set("app name", "dbx")
+	q.Set("dial timeout", strconv.Itoa(int(e.timeout.Seconds())))
+	if db == "" {
+		db = e.cfg.Database
+	}
+	if db != "" {
+		q.Set("database", db)
+	}
+	switch mode := e.sslMode(); mode {
+	case "verify-full":
+		q.Set("encrypt", "true")
+		q.Set("TrustServerCertificate", "false")
+		if e.cfg.CAFile != "" {
+			q.Set("certificate", e.cfg.CAFile)
+		}
+	case "require":
+		q.Set("encrypt", "true")
+		q.Set("TrustServerCertificate", "true")
+	case "prefer":
+		q.Set("encrypt", "false") // the login is encrypted, the rest only if the server insists
+	case "disable":
+		q.Set("encrypt", "disable")
+	default:
+		return nil, fmt.Errorf("unsupported SQL Server TLS mode %q", mode)
+	}
+	u := &url.URL{Scheme: "sqlserver", User: url.UserPassword(e.cfg.User, e.sec.Password), RawQuery: q.Encode()}
+	// host\INSTANCE names a named instance (found through SQL Browser).
+	if h, inst, ok := strings.Cut(host, `\`); ok {
+		u.Host, u.Path = h, "/"+inst
+		if e.cfg.Port != 0 {
+			u.Host = net.JoinHostPort(h, strconv.Itoa(e.cfg.Port))
+		}
+	} else {
+		u.Host = e.hostPort(1433)
+	}
+	c, err := mssql.NewConnector(u.String())
+	if err != nil {
+		return nil, err
+	}
+	c.Dialer = dialerFunc(e.dialFunc())
+	return sql.OpenDB(c), nil
 }
 
 func (e *sqlExecutor) getSession(ctx context.Context, id, db string) (*session, error) {
@@ -235,9 +295,13 @@ func (e *sqlExecutor) getSession(ctx context.Context, id, db string) (*session, 
 	e.mu.Unlock()
 	if s != nil && s.db != db {
 		switch e.cfg.Driver {
-		case MySQL:
+		case MySQL, MSSQL:
 			if db != "" {
-				if _, err := s.conn.ExecContext(ctx, "USE "+quoteWith(db, '`')); err != nil {
+				use := "USE " + quoteWith(db, '`')
+				if e.cfg.Driver == MSSQL {
+					use = "USE [" + strings.ReplaceAll(db, "]", "]]") + "]"
+				}
+				if _, err := s.conn.ExecContext(ctx, use); err != nil {
 					return nil, err
 				}
 			}
@@ -393,7 +457,9 @@ func (e *sqlExecutor) Exec(ctx context.Context, db string, stmts []Stmt, opt Exe
 		conn = c
 	}
 	runCtx := ctx
-	if sess != nil && e.cfg.Driver == SQLite {
+	// SQLite and SQL Server stop a statement by cancelling its context (see
+	// Cancel); the others are stopped from a second connection.
+	if sess != nil && (e.cfg.Driver == SQLite || e.cfg.Driver == MSSQL) {
 		var cancel context.CancelFunc
 		runCtx, cancel = context.WithCancel(ctx)
 		sess.runCancel = cancel
@@ -467,6 +533,9 @@ func runStmt(ctx context.Context, q queryer, st Stmt, opt ExecOptions, d Driver,
 	if d == Postgres && len(args) > 0 {
 		text = RebindDollar(text)
 	}
+	if d == MSSQL && len(args) > 0 {
+		text, args = RebindAt(text, args)
+	}
 	limit := opt.Limit
 	if limit == 0 {
 		limit = DefaultLimit
@@ -481,6 +550,10 @@ func runStmt(ctx context.Context, q queryer, st Stmt, opt ExecOptions, d Driver,
 		}
 		defer rows.Close()
 		out.HasRows = true
+		if d == MSSQL {
+			readSets(rows, &out.StmtResult, limit, budget, opt.FullBinary)
+			return out
+		}
 		if err := readRows(rows, &out.StmtResult, limit, budget, opt.FullBinary); err != nil {
 			out.Error = errText(err)
 		}
@@ -492,10 +565,46 @@ func runStmt(ctx context.Context, q queryer, st Stmt, opt ExecOptions, d Driver,
 		return out
 	}
 	out.Affected, _ = res.RowsAffected()
-	if d != Postgres {
+	if d != Postgres && d != MSSQL {
 		out.InsertID, _ = res.LastInsertId()
 	}
 	return out
+}
+
+// readSets reads every result set of a SQL Server batch. Sets without
+// columns (from SET, INSERT …) are left out; the first real one fills r and
+// the rest go to r.Sets.
+func readSets(rows *sql.Rows, r *StmtResult, limit int, budget *int, fullBinary bool) {
+	var sets []StmtResult
+	for {
+		var cur StmtResult
+		cols, _ := rows.Columns()
+		err := readRows(rows, &cur, limit, budget, fullBinary)
+		if err != nil {
+			r.Error = errText(err)
+			break
+		}
+		if len(cols) > 0 {
+			cur.SQL, cur.HasRows = r.SQL, true
+			sets = append(sets, cur)
+		}
+		if !rows.NextResultSet() {
+			if err := rows.Err(); err != nil {
+				r.Error = errText(err)
+			}
+			break
+		}
+	}
+	if len(sets) == 0 {
+		r.HasRows = false
+		return
+	}
+	errText := r.Error
+	*r = sets[0]
+	r.Error = errText
+	if len(sets) > 1 {
+		r.Sets = sets[1:]
+	}
 }
 
 func readRows(rows *sql.Rows, r *StmtResult, limit int, budget *int, fullBinary bool) error {
@@ -548,5 +657,5 @@ func errText(err error) string {
 		return "ยกเลิกคำสั่งแล้ว"
 	}
 	s := err.Error()
-	return strings.TrimPrefix(s, "ERROR: ")
+	return strings.TrimPrefix(strings.TrimPrefix(s, "ERROR: "), "mssql: ")
 }

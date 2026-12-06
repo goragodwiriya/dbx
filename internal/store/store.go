@@ -396,3 +396,53 @@ func (s *Store) ClearHistory(conn string) error {
 	s.history = keep
 	return nil
 }
+
+// ---- recent SQL files ----
+
+const maxRecent = 15
+
+// RecentFiles lists the SQL files opened or saved in the editor, newest
+// first. The list is kept apart from the settings the window may write, so
+// only the app itself decides which paths the editor may reopen.
+func (s *Store) RecentFiles() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	readJSON(filepath.Join(s.dir, "recent.json"), &out)
+	return out
+}
+
+// AddRecent moves a path to the top of the recent files.
+func (s *Store) AddRecent(path string) error {
+	return s.editRecent(func(list []string) []string {
+		out := []string{path}
+		for _, p := range list {
+			if p != path && len(out) < maxRecent {
+				out = append(out, p)
+			}
+		}
+		return out
+	})
+}
+
+// ForgetRecent removes a path from the recent files.
+func (s *Store) ForgetRecent(path string) error {
+	return s.editRecent(func(list []string) []string {
+		out := []string{}
+		for _, p := range list {
+			if p != path {
+				out = append(out, p)
+			}
+		}
+		return out
+	})
+}
+
+func (s *Store) editRecent(f func([]string) []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	file := filepath.Join(s.dir, "recent.json")
+	var list []string
+	readJSON(file, &list)
+	return writeJSON(file, f(list))
+}

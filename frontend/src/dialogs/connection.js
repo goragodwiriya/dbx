@@ -6,7 +6,7 @@ import { modal, seg, chk, select, toast, fail } from '../ui.js';
 import { state } from '../state.js';
 
 const COLORS = ['', '#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#64748b'];
-const PORTS = { mysql: 3306, postgres: 5432 };
+const PORTS = { mysql: 3306, postgres: 5432, mssql: 1433 };
 
 function blank() {
   return {
@@ -90,7 +90,7 @@ export function connectionDialog(existing) {
     if (sqlite && f.via === 'ssh') f.via = 'direct';
     const http = f.via === 'http';
 
-    form.append(...row('ชนิดฐานข้อมูล', seg([['mysql', 'MySQL / MariaDB'], ['postgres', 'PostgreSQL'], ['sqlite', 'SQLite']], f.driver, (v) => {
+    form.append(...row('ชนิดฐานข้อมูล', seg([['mysql', 'MySQL / MariaDB'], ['postgres', 'PostgreSQL'], ['sqlite', 'SQLite'], ['mssql', 'SQL Server']], f.driver, (v) => {
       if (PORTS[f.driver] === f.port || !f.port) f.port = PORTS[v] || 0;
       f.sslMode = '';
       f.driver = v;
@@ -145,13 +145,15 @@ export function connectionDialog(existing) {
       form.append(hint('ใช้เครื่อง ผู้ใช้ และรหัสผ่านฐานข้อมูลจากไฟล์ตั้งค่าของเว็บ'));
       form.append(...row('ฐานข้อมูล', text('database', { placeholder: 'เว้นว่าง = ตามไฟล์ตั้งค่าของเว็บ' })));
     } else {
-      form.append(...row('เครื่อง (host)', text('host', { placeholder: http ? 'localhost' : '127.0.0.1', autofocus: !existing && f.via === 'direct' }), h('span.muted', 'พอร์ต'), text('port', { type: 'number', width: '90px' })));
+      form.append(...row('เครื่อง (host)', text('host', { placeholder: http ? 'localhost' : f.driver === 'mssql' ? '127.0.0.1 หรือ เครื่อง\\INSTANCE' : '127.0.0.1', autofocus: !existing && f.via === 'direct' }), h('span.muted', 'พอร์ต'), text('port', { type: 'number', width: '90px' })));
+      if (f.driver === 'mssql') form.append(hint('ผู้ใช้แบบ SQL Server authentication เช่น sa · ชื่อ instance ใส่ต่อท้ายเครื่องด้วย \\ (เช่น server\\SQLEXPRESS) แล้วเว้นพอร์ตว่าง'));
       form.append(...row('ผู้ใช้', text('user')));
       form.append(...row('รหัสผ่าน', secret('password')));
       form.append(...row('ฐานข้อมูล', text('database', { placeholder: 'ไม่บังคับ — เว้นว่างเพื่อเห็นทุกฐานข้อมูล' })));
       if (!http) {
         const modes = [['', 'อัตโนมัติ'], ['verify-full', 'TLS ตรวจ CA และชื่อเครื่อง'], ['disable', 'ไม่ใช้ TLS']];
         if (f.driver === 'postgres') modes.push(['prefer', 'ใช้ TLS ถ้ามี'], ['require', 'บังคับ TLS']);
+        if (f.driver === 'mssql') modes.push(['require', 'เข้ารหัส TLS แต่ไม่ตรวจใบรับรอง (ใบรับรองที่ลงนามเอง)']);
         if (f.env === 'prod' && f.via === 'direct') form.append(hint('ใช้งานจริงผ่าน TCP จะตรวจ CA และชื่อเครื่องเสมอ'));
         else form.append(...row('TLS', select(modes, modes.some(([v]) => v === f.sslMode) ? f.sslMode : '', (v) => { f.sslMode = v; })));
         form.append(...row('ไฟล์ CA', text('caFile', { placeholder: 'เว้นว่างเพื่อใช้ CA ของระบบ', mono: true })));
@@ -258,7 +260,7 @@ export function connectionDialog(existing) {
       key = await call('NewTunnelKey');
     }
     const target = {
-      driver: f.driver === 'postgres' ? 'pgsql' : f.driver,
+      driver: { postgres: 'pgsql', mssql: 'sqlsrv' }[f.driver] || f.driver,
       host: f.host.trim() || 'localhost',
       port: Number(f.port) || 0,
       dbname: f.database,

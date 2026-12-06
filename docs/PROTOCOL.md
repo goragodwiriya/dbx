@@ -94,6 +94,7 @@ DBX ตรวจ id, op และ cipher ให้ตรงกับคำขอ
   "user": "…", "pass": "…", "dbname": "…", "path": "data/app.sqlite" }
 ```
 
+- `driver` เป็นชื่อไดรเวอร์ PDO: `mysql`, `pgsql`, `sqlite` หรือ `sqlsrv` (SQL Server ผ่าน pdo_sqlsrv: เข้ารหัสการเชื่อมต่อโดยยอมรับใบรับรองที่ลงนามเอง และใส่ `host\INSTANCE` สำหรับ named instance ได้)
 - โหมดปกติผูก driver, host, port, user, dbname หรือพาธ SQLite ไว้ใน PHP รหัสผ่านฐานข้อมูลมากับคำขอที่เข้ารหัส
 - โหมด `-client-target` อนุญาตให้ผู้ถือกุญแจเลือกปลายทาง ใช้เมื่อจำเป็นต้องจัดการหลายฐาน
 - เมื่อเปิด `site_config` เซิร์ฟเวอร์ปฏิเสธการส่ง `conn` ทับค่าของเว็บ
@@ -168,6 +169,8 @@ DBX ตรวจ id, op และ cipher ให้ตรงกับคำขอ
 ฟิลด์อื่นของแต่ละผลลัพธ์:
 
 - `more` — ยังมีแถวเหลือที่ไม่ได้ส่งมา (ติด `limit` หรือ `maxBytes`)
+- `sets` — (SQL Server) ผลลัพธ์ชุดถัดไปของ batch เดียวกัน แต่ละชุดมี `columns`, `rows`, `more` เหมือนผลหลัก ชุดที่ไม่มีคอลัมน์ (จาก `SET`, `INSERT` ฯลฯ) จะถูกข้าม
+- DBX เขียนค่า NULL ของคำสั่ง SQL Server เป็นคำว่า `NULL` ในตัวคำสั่งแทนการส่งเป็น `?` เพราะ NULL ที่ผูกเป็นข้อความแปลงเป็น varbinary ไม่ได้
 - `insertId` — ไม่ส่งสำหรับ PostgreSQL ให้ใช้ `RETURNING` แทน
 
 ### tunnel แบบอ่านอย่างเดียว

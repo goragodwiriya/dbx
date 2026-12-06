@@ -292,6 +292,10 @@ function dbx_replay_check($key, $id)
 function dbx_clean_error($e)
 {
     $m = $e->getMessage();
+    // sqlsrv: "SQLSTATE[42S02]: [Microsoft][ODBC Driver 18 for SQL Server][SQL Server]Invalid object name 'x'."
+    if (preg_match('/^SQLSTATE\[[0-9A-Z]+\]: (?:\[[^\]]*\])+(.*)$/s', $m, $mm)) {
+        return trim($mm[1]);
+    }
     // pgsql: "SQLSTATE[42P01]: Undefined table: 7 ERROR:  relation ... " -> "relation ..."
     if (preg_match('/^SQLSTATE\[[0-9A-Z]+\]: [^:]+: \d+ ERROR:\s+(.*)$/s', $m, $mm)) {
         return trim($mm[1]);
@@ -349,7 +353,7 @@ function dbx_site_config()
                 }
             }
             if (isset($env['DB_CONNECTION'])) {
-                $drv = $env['DB_CONNECTION'] === 'pgsql' ? 'pgsql' : ($env['DB_CONNECTION'] === 'sqlite' ? 'sqlite' : 'mysql');
+                $drv = in_array($env['DB_CONNECTION'], array('pgsql', 'sqlite', 'sqlsrv'), true) ? $env['DB_CONNECTION'] : 'mysql';
                 return array('driver' => $drv, 'host' => isset($env['DB_HOST']) ? $env['DB_HOST'] : 'localhost',
                     'port' => isset($env['DB_PORT']) ? (int) $env['DB_PORT'] : 0, 'user' => isset($env['DB_USERNAME']) ? $env['DB_USERNAME'] : '',
                     'pass' => isset($env['DB_PASSWORD']) ? $env['DB_PASSWORD'] : '', 'dbname' => isset($env['DB_DATABASE']) ? $env['DB_DATABASE'] : '',
@@ -473,6 +477,25 @@ function dbx_connect($cfg, $req)
         $pdo = new PDO('sqlite:' . $path, null, null, $opts);
         $pdo->exec('PRAGMA foreign_keys = ON');
         if ($cfg['readonly']) { $pdo->exec('PRAGMA query_only = ON'); }
+    } elseif ($driver === 'sqlsrv') {
+        if ($db === '' && !empty($c['dbname']) && !$cfg['client_target']) {
+            $db = $c['dbname'];
+        }
+        $server = $host;
+        if (!empty($c['port']) && strpos($host, '\\') === false) {
+            $server .= ',' . (int) $c['port'];
+        }
+        // The database usually sits next to the web server: encrypt, but
+        // accept its self-signed certificate.
+        $dsn = 'sqlsrv:Server=' . $server . ';LoginTimeout=15;TrustServerCertificate=1';
+        if ($db !== '') {
+            $dsn .= ';Database=' . $db;
+        }
+        $o = array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION);
+        if (defined('PDO::SQLSRV_ATTR_QUERY_TIMEOUT')) {
+            $o[PDO::SQLSRV_ATTR_QUERY_TIMEOUT] = 30;
+        }
+        $pdo = new PDO($dsn, $user, $pass, $o);
     } else {
         throw new DbxError('DRIVER', 'unsupported driver ' . $driver);
     }
@@ -576,17 +599,61 @@ function dbx_cell($v, &$budget, $full)
     return $v;
 }
 
-function dbx_bind($stmt, $i, $p)
+function dbx_bind($stmt, $i, $p, $driver = '')
 {
     if ($p === null) {
         $stmt->bindValue($i, null, PDO::PARAM_NULL);
     } elseif (is_array($p) && isset($p['b'])) {
-        $stmt->bindValue($i, base64_decode($p['b']), PDO::PARAM_LOB);
+        $data = base64_decode($p['b']);
+        if ($driver === 'sqlsrv' && defined('PDO::SQLSRV_ENCODING_BINARY')) {
+            $stmt->bindParam($i, $data, PDO::PARAM_LOB, 0, PDO::SQLSRV_ENCODING_BINARY);
+            return;
+        }
+        $stmt->bindValue($i, $data, PDO::PARAM_LOB);
     } elseif (is_bool($p)) {
         $stmt->bindValue($i, $p, PDO::PARAM_BOOL);
     } else {
         $stmt->bindValue($i, (string) $p, PDO::PARAM_STR);
     }
+}
+
+// dbx_read_set reads one result set within the row and byte budget.
+function dbx_read_set($s, $limit, &$budget, $deadline, $full)
+{
+    $cols = array();
+    for ($i = 0, $n = $s->columnCount(); $i < $n; $i++) {
+        $m = @$s->getColumnMeta($i);
+        $cols[] = array('name' => $m && isset($m['name']) ? $m['name'] : 'col' . $i,
+            'type' => $m && isset($m['native_type']) ? (string) $m['native_type'] : '');
+    }
+    $rows = array();
+    $more = false;
+    while (true) {
+        if (microtime(true) > $deadline) { throw new DbxError('LIMIT', 'query timed out'); }
+        if (($limit >= 0 && count($rows) >= $limit) || $budget <= 0) {
+            if ($s->fetch(PDO::FETCH_NUM) !== false) {
+                $more = true;
+            }
+            break;
+        }
+        $row = $s->fetch(PDO::FETCH_NUM);
+        if ($row === false) {
+            break;
+        }
+        $remaining = $budget;
+        foreach ($row as $j => $v) {
+            $row[$j] = dbx_cell($v, $remaining, $full);
+            if ($remaining < 0) { break; }
+        }
+        if ($remaining < 0) {
+            if (!$rows) { throw new DbxError('LIMIT', 'one row exceeds the remaining result budget'); }
+            $more = true;
+            break;
+        }
+        $budget = $remaining;
+        $rows[] = $row;
+    }
+    return array('columns' => $cols, 'rows' => $rows, 'more' => $more);
 }
 
 function dbx_op_exec($cfg, $req)
@@ -613,7 +680,9 @@ function dbx_op_exec($cfg, $req)
     $stop = !empty($req['stopOnError']);
     $requireRow = !empty($req['requireRow']);
     $full = !empty($req['fullBinary']);
-    if ($readonly && $driver !== 'sqlite') {
+    if ($readonly && $driver === 'sqlsrv') {
+        $pdo->beginTransaction(); // no READ ONLY transactions: everything is rolled back
+    } elseif ($readonly && $driver !== 'sqlite') {
         $pdo->exec($driver === 'mysql' ? 'START TRANSACTION READ ONLY' : 'BEGIN READ ONLY');
     } elseif ($tx) {
         $pdo->beginTransaction();
@@ -631,7 +700,7 @@ function dbx_op_exec($cfg, $req)
             if ($params || $readonly) {
                 $s = $pdo->prepare($sql);
                 foreach (array_values($params) as $i => $p) {
-                    dbx_bind($s, $i + 1, $p);
+                    dbx_bind($s, $i + 1, $p, $driver);
                 }
                 $s->execute();
             } elseif (!empty($st['rows'])) {
@@ -640,42 +709,29 @@ function dbx_op_exec($cfg, $req)
                 $s = null;
                 $r['affected'] = (int) $pdo->exec($sql);
             }
+            if ($s !== null && $driver === 'sqlsrv') {
+                // A T-SQL batch may start with statements that return no rows.
+                while ($s->columnCount() === 0 && $s->nextRowset()) {
+                }
+            }
             if ($s !== null && $s->columnCount() > 0) {
                 $r['hasRows'] = true;
-                $cols = array();
-                for ($i = 0, $n = $s->columnCount(); $i < $n; $i++) {
-                    $m = @$s->getColumnMeta($i);
-                    $cols[] = array('name' => $m && isset($m['name']) ? $m['name'] : 'col' . $i,
-                        'type' => $m && isset($m['native_type']) ? (string) $m['native_type'] : '');
-                }
-                $r['columns'] = $cols;
-                $rows = array();
-                while (true) {
-                    if (microtime(true) > $deadline) { throw new DbxError('LIMIT', 'query timed out'); }
-                    if (($limit >= 0 && count($rows) >= $limit) || $budget <= 0) {
-                        if ($s->fetch(PDO::FETCH_NUM) !== false) {
-                            $r['more'] = true;
+                $set = dbx_read_set($s, $limit, $budget, $deadline, $full);
+                $r['columns'] = $set['columns'];
+                $r['rows'] = $set['rows'];
+                $r['more'] = $set['more'];
+                if ($driver === 'sqlsrv') {
+                    $sets = array();
+                    while ($s->nextRowset()) {
+                        if ($s->columnCount() > 0) {
+                            $x = dbx_read_set($s, $limit, $budget, $deadline, $full);
+                            $sets[] = array('sql' => $sql, 'hasRows' => true, 'columns' => $x['columns'], 'rows' => $x['rows'], 'more' => $x['more'], 'affected' => 0, 'insertId' => 0);
                         }
-                        break;
                     }
-                    $row = $s->fetch(PDO::FETCH_NUM);
-                    if ($row === false) {
-                        break;
+                    if ($sets) {
+                        $r['sets'] = $sets;
                     }
-                    $remaining = $budget;
-                    foreach ($row as $j => $v) {
-                        $row[$j] = dbx_cell($v, $remaining, $full);
-                        if ($remaining < 0) { break; }
-                    }
-                    if ($remaining < 0) {
-                        if (!$rows) { throw new DbxError('LIMIT', 'one row exceeds the remaining result budget'); }
-                        $r['more'] = true;
-                        break;
-                    }
-                    $budget = $remaining;
-                    $rows[] = $row;
                 }
-                $r['rows'] = $rows;
                 if ($driver === 'mysql') {
                     try {
                         while ($s->nextRowset()) {
@@ -690,7 +746,7 @@ function dbx_op_exec($cfg, $req)
                 $r['affected'] = $s->rowCount();
             }
             if ($s === null || !$r['hasRows']) {
-                if ($driver !== 'pgsql') {
+                if ($driver !== 'pgsql' && $driver !== 'sqlsrv') {
                     $id = $pdo->lastInsertId();
                     $r['insertId'] = is_numeric($id) ? (int) $id : 0;
                 }
@@ -709,7 +765,11 @@ function dbx_op_exec($cfg, $req)
             break;
         }
     }
-    if ($readonly && $driver !== 'sqlite') {
+    if ($readonly && $driver === 'sqlsrv') {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+    } elseif ($readonly && $driver !== 'sqlite') {
         $pdo->exec('ROLLBACK');
     } elseif ($tx) {
         if ($failed) {

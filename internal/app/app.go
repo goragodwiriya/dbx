@@ -39,6 +39,7 @@ type live struct {
 
 	mu     sync.Mutex
 	tables map[string]*db.TableInfo
+	tools  map[string][]db.Tool // maintenance tools by database
 }
 
 func (l *live) cacheKey(database, schema, name string) string {
@@ -54,6 +55,12 @@ type App struct {
 	conns map[string]*live
 	jobs  *jobs
 	known map[string]bool // paths picked in file dialogs (see WriteText)
+
+	pending  []string           // files waiting for the editor (see QueueFiles)
+	notify   func(event string) // pokes the window
+	unsaved  int                // tabs with unsaved work (see BeforeClose)
+	quitting bool
+	quit     func()
 }
 
 func New(st *store.Store, dialogs Dialogs, mode string) *App {
@@ -156,7 +163,7 @@ func validateConn(c *db.ConnConfig) error {
 		return errors.New("กรุณาตั้งชื่อการเชื่อมต่อ")
 	}
 	switch c.Driver {
-	case db.MySQL, db.Postgres, db.SQLite:
+	case db.MySQL, db.Postgres, db.SQLite, db.MSSQL:
 	default:
 		return errors.New("กรุณาเลือกชนิดฐานข้อมูล")
 	}

@@ -125,8 +125,78 @@ func toGeneric(from Driver, typ string) generic {
 		return mysqlGeneric(t)
 	case Postgres:
 		return pgGeneric(t)
+	case MSSQL:
+		return mssqlGeneric(t)
 	}
 	return sqliteGeneric(t)
+}
+
+func mssqlGeneric(t sqlType) generic {
+	n := t.arg(0)
+	if len(t.args) > 0 && t.args[0] == "max" {
+		n = 0
+	}
+	switch t.base {
+	case "bit":
+		return generic{kind: "bool", conv: "bool"}
+	case "tinyint", "smallint":
+		return generic{kind: "int16"}
+	case "int":
+		return generic{kind: "int32"}
+	case "bigint":
+		return generic{kind: "int64"}
+	case "decimal", "numeric":
+		p := t.arg(0)
+		if p == 0 {
+			p = 18
+		}
+		return generic{kind: "decimal", n: p, s: t.arg(1)}
+	case "money":
+		return generic{kind: "decimal", n: 19, s: 4}
+	case "smallmoney":
+		return generic{kind: "decimal", n: 10, s: 4}
+	case "real":
+		return generic{kind: "float32"}
+	case "float":
+		if p := t.arg(0); p > 0 && p <= 24 {
+			return generic{kind: "float32"}
+		}
+		return generic{kind: "float64"}
+	case "char", "nchar":
+		return generic{kind: "char", n: max(n, 1)}
+	case "varchar", "nvarchar":
+		if n > 0 {
+			return generic{kind: "varchar", n: n}
+		}
+		return generic{kind: "text"}
+	case "sysname":
+		return generic{kind: "varchar", n: 128}
+	case "text", "ntext", "xml", "sql_variant", "hierarchyid":
+		return generic{kind: "text"}
+	case "binary", "varbinary", "image", "timestamp", "rowversion", "geography", "geometry":
+		return generic{kind: "blob"}
+	case "date":
+		return generic{kind: "date"}
+	case "time":
+		return generic{kind: "time", n: min(t.arg(0), 6)}
+	case "datetime":
+		return generic{kind: "timestamp", n: 3}
+	case "smalldatetime":
+		return generic{kind: "timestamp"}
+	case "datetime2":
+		if len(t.args) == 0 {
+			return generic{kind: "timestamp", n: 6}
+		}
+		return generic{kind: "timestamp", n: min(t.arg(0), 6)}
+	case "datetimeoffset":
+		if len(t.args) == 0 {
+			return generic{kind: "timestamptz", n: 6, conv: "tz"}
+		}
+		return generic{kind: "timestamptz", n: min(t.arg(0), 6), conv: "tz"}
+	case "uniqueidentifier":
+		return generic{kind: "uuid"}
+	}
+	return generic{kind: "text"}
 }
 
 func mysqlGeneric(t sqlType) generic {
@@ -396,6 +466,56 @@ func (g generic) render(to Driver, indexed bool) string {
 			return "uuid"
 		}
 		return "text"
+	case MSSQL:
+		switch g.kind {
+		case "bool":
+			return "bit"
+		case "int16":
+			return "smallint"
+		case "int32":
+			return "int"
+		case "int64":
+			return "bigint"
+		case "decimal":
+			if g.n == 0 {
+				return "decimal(38,10)"
+			}
+			return fmt.Sprintf("decimal(%d,%d)", min(g.n, 38), min(g.s, min(g.n, 38)))
+		case "float32":
+			return "real"
+		case "float64":
+			return "float"
+		case "char":
+			if g.n <= 4000 {
+				return fmt.Sprintf("nchar(%d)", g.n)
+			}
+		case "varchar":
+			switch {
+			case indexed && (g.n <= 0 || g.n > 450):
+				return "nvarchar(450)" // an index key holds at most 900 bytes
+			case g.n > 0 && g.n <= 4000:
+				return fmt.Sprintf("nvarchar(%d)", g.n)
+			}
+		case "blob":
+			if indexed {
+				return "varbinary(900)"
+			}
+			return "varbinary(max)"
+		case "date":
+			return "date"
+		case "time":
+			return "time" + frac(g.n)
+		case "timestamp":
+			return "datetime2" + frac(g.n)
+		case "timestamptz":
+			return "datetimeoffset" + frac(g.n)
+		case "uuid":
+			return "uniqueidentifier"
+		}
+		if indexed {
+			return "nvarchar(450)"
+		}
+		return "nvarchar(max)"
 	}
 	switch g.kind {
 	case "bool":
@@ -455,7 +575,7 @@ func (g generic) isInt() bool { return g.kind == "int16" || g.kind == "int32" ||
 
 var (
 	reCastTail = regexp.MustCompile(`::[a-zA-Z_][a-zA-Z0-9_ ]*(\(\d+(,\s*\d+)?\))?(\[\])?$`)
-	reNowFunc  = regexp.MustCompile(`(?i)^\(?\s*(current_timestamp(\(\d*\))?|now\(\)|localtimestamp(\(\d*\))?|transaction_timestamp\(\)|statement_timestamp\(\)|datetime\('now'(,\s*'localtime')?\))\s*\)?$`)
+	reNowFunc  = regexp.MustCompile(`(?i)^\(?\s*(current_timestamp(\(\d*\))?|now\(\)|localtimestamp(\(\d*\))?|transaction_timestamp\(\)|statement_timestamp\(\)|datetime\('now'(,\s*'localtime')?\)|getdate\(\)|sysdatetime\(\)|getutcdate\(\)|sysutcdatetime\(\)|sysdatetimeoffset\(\))\s*\)?$`)
 	reToday    = regexp.MustCompile(`(?i)^\(?\s*(current_date|curdate\(\)|date\('now'(,\s*'localtime')?\))\s*\)?$`)
 	reBitLit   = regexp.MustCompile(`(?i)^b'([01]+)'$`)
 	reZeroDate = regexp.MustCompile(`^'?0000-00-00`)
@@ -472,8 +592,9 @@ func convDefault(def string, g generic, to Driver) (string, bool) {
 		}
 		s = strings.TrimSpace(n)
 	}
-	if strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")") && reNumber.MatchString(strings.TrimSpace(s[1:len(s)-1])) {
-		s = strings.TrimSpace(s[1 : len(s)-1])
+	s = unwrapParens(s) // SQL Server keeps defaults as ((0)) or (N'x')
+	if (strings.HasPrefix(s, "N'") || strings.HasPrefix(s, "n'")) && strings.HasSuffix(s, "'") {
+		s = s[1:]
 	}
 	lower := strings.ToLower(s)
 	boolOut := func(v bool) string {
@@ -529,12 +650,18 @@ func convDefault(def string, g generic, to Driver) (string, bool) {
 			}
 			return "CURRENT_TIMESTAMP", true
 		case "date":
+			if to == MSSQL {
+				return "CAST(GETDATE() AS date)", true
+			}
 			if to != MySQL {
 				return "CURRENT_DATE", true
 			}
 		}
 		return "", false
 	case reToday.MatchString(s):
+		if g.kind == "date" && to == MSSQL {
+			return "CAST(GETDATE() AS date)", true
+		}
 		if g.kind == "date" && to != MySQL {
 			return "CURRENT_DATE", true
 		}
@@ -596,7 +723,7 @@ func converter(kind string, to Driver) func(any) any {
 			return strconv.FormatUint(n, 10)
 		}
 	case "tz":
-		if to != MySQL {
+		if to != MySQL && to != MSSQL {
 			return nil
 		}
 		return func(v any) any {
@@ -606,6 +733,9 @@ func converter(kind string, to Driver) func(any) any {
 			}
 			for _, l := range tzLayouts {
 				if t, err := time.Parse(l, s); err == nil {
+					if to == MSSQL {
+						return t.Format("2006-01-02 15:04:05.999999-07:00") // datetimeoffset wants +07:00
+					}
 					return t.UTC().Format("2006-01-02 15:04:05.999999")
 				}
 			}
@@ -622,7 +752,7 @@ func converter(kind string, to Driver) func(any) any {
 			return v
 		}
 	case "zerodate":
-		if to != Postgres {
+		if to != Postgres && to != MSSQL {
 			return nil
 		}
 		return func(v any) any {
@@ -668,8 +798,11 @@ func shortName(s string, limit int) string {
 
 // nameLimit is the longest identifier each engine keeps.
 func nameLimit(d Driver) int {
-	if d == Postgres {
+	switch d {
+	case Postgres:
 		return 63
+	case MSSQL:
+		return 128
 	}
 	return 64
 }
@@ -680,7 +813,7 @@ func nameLimit(d Driver) int {
 func ConvertTable(t *TableInfo, from, to Driver, schema string, used map[string]bool) *Converted {
 	out := &Converted{Conv: map[string]func(any) any{}}
 	d := TableDesign{Name: t.Name, Comment: t.Comment}
-	if to == Postgres {
+	if to == Postgres || to == MSSQL {
 		d.Schema = schema
 	}
 	cols := map[string]bool{}
@@ -709,7 +842,7 @@ func ConvertTable(t *TableInfo, from, to Driver, schema string, used map[string]
 			continue
 		}
 		kind := strings.ToLower(ix.Kind)
-		if kind != "" && kind != "btree" && kind != "hash" {
+		if kind != "" && kind != "btree" && kind != "hash" && kind != "clustered" && kind != "nonclustered" {
 			dropped = append(dropped, ix.Name+" ("+ix.Kind+")")
 			continue
 		}
@@ -761,7 +894,7 @@ func ConvertTable(t *TableInfo, from, to Driver, schema string, used map[string]
 			switch to {
 			case MySQL:
 				nc.AutoIncrement = indexed[key]
-			case Postgres:
+			case Postgres, MSSQL:
 				nc.AutoIncrement = true
 			case SQLite:
 				nc.AutoIncrement = len(t.PK) == 1 && strings.EqualFold(t.PK[0], c.Name)
@@ -771,6 +904,11 @@ func ConvertTable(t *TableInfo, from, to Driver, schema string, used map[string]
 		if c.Generated != "" {
 			lostGenerated = append(lostGenerated, c.Name)
 			nc.Nullable = true
+		}
+		if from == MSSQL && (strings.EqualFold(c.Type, "timestamp") || strings.EqualFold(c.Type, "rowversion")) {
+			// The server fills rowversion; elsewhere it is plain bytes.
+			nc.Nullable = true
+			lostExtra = append(lostExtra, c.Name+" (rowversion)")
 		}
 		if c.Extra != "" && !c.AutoIncrement {
 			lostExtra = append(lostExtra, c.Name+" ("+c.Extra+")")
@@ -811,7 +949,7 @@ func ConvertTable(t *TableInfo, from, to Driver, schema string, used map[string]
 		nf.Columns = append([]string{}, f.Columns...)
 		nf.RefColumns = append([]string{}, f.RefColumns...)
 		nf.RefSchema = ""
-		if to == Postgres {
+		if to == Postgres || to == MSSQL {
 			nf.RefSchema = schema
 		}
 		if from == SQLite || nf.Name == "" {
@@ -829,6 +967,9 @@ func fkAction(a string, to Driver) string {
 	a = strings.ToUpper(strings.TrimSpace(a))
 	if a == "SET DEFAULT" && to == MySQL {
 		return "RESTRICT" // InnoDB has no SET DEFAULT
+	}
+	if a == "RESTRICT" && to == MSSQL {
+		return "NO ACTION" // the same, under SQL Server's name
 	}
 	return a
 }

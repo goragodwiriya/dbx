@@ -144,7 +144,9 @@ func eachPage(ctx context.Context, l *live, database string, t *db.TableInfo, wh
 		}
 		var q string
 		var params []any
-		if len(t.PK) > 0 {
+		if kp, ok := l.d.(keysetPager); ok && len(t.PK) > 0 {
+			q, params = kp.KeysetPage(t, where, last, size)
+		} else if len(t.PK) > 0 {
 			conds := []string{}
 			if w := strings.TrimSpace(where); w != "" {
 				conds = append(conds, "("+w+")")
@@ -187,6 +189,18 @@ func eachPage(ctx context.Context, l *live, database string, t *db.TableInfo, wh
 		}
 		offset += len(r.Rows)
 	}
+}
+
+// serverStamped reports a column the server fills itself and refuses in an
+// INSERT (SQL Server rowversion).
+func serverStamped(d db.Driver, c db.ColumnInfo) bool {
+	return d == db.MSSQL && (strings.EqualFold(c.Type, "timestamp") || strings.EqualFold(c.Type, "rowversion"))
+}
+
+// keysetPager is a dialect that writes its own keyset query (SQL Server has
+// neither LIMIT nor (a, b) > (x, y)).
+type keysetPager interface {
+	KeysetPage(t *db.TableInfo, where string, last []any, size int) (string, []any)
 }
 
 // pageBytes caps one page of rows. A PHP host holds the whole page in memory
@@ -326,6 +340,7 @@ type sqlWriter struct {
 	table string
 	cols  string
 	skip  map[int]bool
+	bin   map[int]bool // SQL Server binary columns: text must be written as 0x…
 	batch []string
 	extra string
 }
@@ -350,6 +365,9 @@ func (s *sqlWriter) row(cells []any) error {
 		}
 		if db.Truncated(v) {
 			return errTruncated
+		}
+		if s.bin[i] {
+			v = db.AsBinary(v)
 		}
 		vals = append(vals, s.d.Lit(v))
 	}
@@ -623,7 +641,7 @@ func (a *App) StartDump(req DumpReq) (string, error) {
 		}
 		w := bufio.NewWriterSize(out, 1<<20)
 		d := l.d
-		fmt.Fprintf(w, "-- DBX %s dump\n-- database: %s\n-- server: %s\n-- created: %s\n\n", Version, req.DB, l.version, time.Now().Format("2006-01-02 15:04:05"))
+		fmt.Fprintf(w, "-- DBX %s dump\n-- database: %s\n-- server: %s\n-- created: %s\n\n", Version, req.DB, strings.Join(strings.Fields(l.version), " "), time.Now().Format("2006-01-02 15:04:05"))
 		for _, s := range d.DumpHeader() {
 			w.WriteString(s + ";\n")
 		}
@@ -662,13 +680,28 @@ func (a *App) StartDump(req DumpReq) (string, error) {
 					}
 				}
 				sw := &sqlWriter{w: w, d: d, table: ref, skip: skip, extra: extra}
+				var identOff string
+				if ii, ok := d.(interface {
+					IdentityInsert(*db.TableInfo) (string, string)
+				}); ok {
+					on, off := ii.IdentityInsert(t)
+					if on != "" {
+						w.WriteString(on + ";\n")
+						identOff = off
+					}
+				}
 				var rows int64
 				first := true
 				err := eachPage(ctx, l, req.DB, t, "", func(r *db.StmtResult) error {
 					if first {
 						for i, c := range r.Columns {
-							if col, ok := findColumn(t, c.Name); ok && col.Generated != "" {
+							if col, ok := findColumn(t, c.Name); ok && (col.Generated != "" || serverStamped(l.cfg.Driver, col)) {
 								skip[i] = true
+							} else if ok && db.IsBinaryColumn(l.cfg.Driver, col.Type) {
+								if sw.bin == nil {
+									sw.bin = map[int]bool{}
+								}
+								sw.bin[i] = true
 							}
 						}
 						sw.head(r.Columns)
@@ -688,6 +721,9 @@ func (a *App) StartDump(req DumpReq) (string, error) {
 				}
 				if err := sw.flush(); err != nil {
 					return err
+				}
+				if identOff != "" {
+					w.WriteString(identOff + ";\n")
 				}
 			}
 			w.WriteString("\n")
@@ -719,6 +755,17 @@ func (a *App) StartDump(req DumpReq) (string, error) {
 				}
 				if l.cfg.Driver == db.SQLite && o.Kind == "trigger" {
 					continue // written with its table below
+				}
+				if l.cfg.Driver == db.MSSQL {
+					// A view, routine or trigger must be alone in its batch.
+					if req.Drop {
+						word := map[string]string{"view": "VIEW", "procedure": "PROCEDURE", "function": "FUNCTION", "trigger": "TRIGGER"}[o.Kind]
+						if word != "" {
+							w.WriteString("DROP " + word + " IF EXISTS " + d.Ref("", o.Schema, o.Name) + ";\n")
+						}
+					}
+					w.WriteString("GO\n" + ddl + "\nGO\n\n")
+					continue
 				}
 				w.WriteString(ddl + ";\n\n")
 			}

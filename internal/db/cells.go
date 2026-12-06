@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -17,7 +18,14 @@ const MaxInlineBinary = 1 << 20
 // binaryType reports whether a driver type name stores raw bytes.
 func binaryType(t string) bool {
 	t = strings.ToUpper(t)
-	return strings.Contains(t, "BLOB") || strings.Contains(t, "BINARY") || t == "BYTEA" || t == "GEOMETRY" || t == "BIT"
+	return strings.Contains(t, "BLOB") || strings.Contains(t, "BINARY") || t == "BYTEA" || t == "GEOMETRY" || t == "BIT" || t == "IMAGE"
+}
+
+// guidText formats a SQL Server uniqueidentifier, whose first three groups
+// arrive little-endian.
+func guidText(b []byte) string {
+	g := []byte{b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]}
+	return strings.ToUpper(fmt.Sprintf("%x-%x-%x-%x-%x", g[0:4], g[4:6], g[6:8], g[8:10], g[10:16]))
 }
 
 // NormalizeCell turns whatever a driver returned into nil, string or Bin.
@@ -26,6 +34,9 @@ func NormalizeCell(v any, dbType string) (any, int) {
 	case nil:
 		return nil, 4
 	case []byte:
+		if len(t) == 16 && strings.EqualFold(dbType, "UNIQUEIDENTIFIER") {
+			return guidText(t), 36
+		}
 		if binaryType(dbType) && !printableUTF8(t) {
 			return MakeBin(t), len(t)
 		}
@@ -47,9 +58,9 @@ func NormalizeCell(v any, dbType string) (any, int) {
 	case uint64:
 		return strconv.FormatUint(t, 10), 8
 	case float64:
-		return strconv.FormatFloat(t, 'g', -1, 64), 8
+		return floatText(t, 64), 8
 	case float32:
-		return strconv.FormatFloat(float64(t), 'g', -1, 32), 8
+		return floatText(float64(t), 32), 8
 	case bool:
 		if t {
 			return "true", 4
@@ -71,6 +82,33 @@ func NormalizeCell(v any, dbType string) (any, int) {
 		s := fmt.Sprint(t)
 		return s, len(s)
 	}
+}
+
+// floatText writes plain digits (99999999.99, not 9.999999999e+07) unless
+// the number is very large or very small; every engine reads both back.
+func floatText(f float64, bits int) string {
+	if a := math.Abs(f); a == 0 || (a >= 1e-6 && a < 1e21) {
+		return strconv.FormatFloat(f, 'f', -1, bits)
+	}
+	return strconv.FormatFloat(f, 'g', -1, bits)
+}
+
+// AsBinary turns text read from a binary column into a binary value, for
+// engines that will not convert text to binary themselves (SQL Server).
+func AsBinary(v any) any {
+	if s, ok := v.(string); ok {
+		return Bin{B: base64.StdEncoding.EncodeToString([]byte(s)), N: len(s)}
+	}
+	return v
+}
+
+// IsBinaryColumn reports a SQL Server column that only takes binary values.
+func IsBinaryColumn(d Driver, typ string) bool {
+	if d != MSSQL {
+		return false
+	}
+	t := strings.ToLower(strings.TrimSpace(typ))
+	return strings.HasPrefix(t, "binary") || strings.HasPrefix(t, "varbinary") || t == "image"
 }
 
 // Truncated reports whether a cell is a binary value that was left out for
@@ -107,7 +145,7 @@ func formatTime(t time.Time, dbType string) string {
 		return t.Format("2006-01-02")
 	case strings.HasPrefix(up, "TIME") && !strings.HasPrefix(up, "TIMESTAMP"):
 		return t.Format("15:04:05.999999")
-	case strings.Contains(up, "TZ"):
+	case strings.Contains(up, "TZ") || up == "DATETIMEOFFSET":
 		return t.Format("2006-01-02 15:04:05.999999-07:00")
 	}
 	return t.Format("2006-01-02 15:04:05.999999")

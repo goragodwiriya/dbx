@@ -131,9 +131,20 @@ func TestTransfer(t *testing.T) {
 	}
 
 	// ---- sources: one schema, written for each engine ----
-	for _, n := range []string{"dbx_xf_src", "dbx_xf_from_mysql", "dbx_xf_from_pg", "dbx_xf_from_sqlite", "dbx_xf_tun_mysql", "dbx_xf_tun_pg", "dbx_xf_tun_sqlite", "dbx_xf_pinned"} {
+	var ms, msT string
+	if os.Getenv("DBX_MSSQL") != "" {
+		h, p := hp("DBX_MSSQL")
+		ms = add("ms", db.ConnConfig{Driver: db.MSSQL, Host: h, Port: p, User: "sa"}, db.Secrets{Password: os.Getenv("DBX_MSSQL_PW")})
+		if os.Getenv("DBX_MSSQL_TUNNEL") != "" {
+			msT = add("ms-tunnel", db.ConnConfig{Driver: db.MSSQL, Via: db.ViaHTTP, Host: h, Port: p, User: "sa", HTTP: db.HTTPConfig{URL: url}}, db.Secrets{Password: os.Getenv("DBX_MSSQL_PW"), TunnelKey: key})
+		}
+	}
+	for _, n := range []string{"dbx_xf_src", "dbx_xf_from_mysql", "dbx_xf_from_pg", "dbx_xf_from_sqlite", "dbx_xf_from_mssql", "dbx_xf_tun_mysql", "dbx_xf_tun_pg", "dbx_xf_tun_sqlite", "dbx_xf_tun_mssql", "dbx_xf_pinned"} {
 		run(t, my, "", "DROP DATABASE IF EXISTS "+n)
 		run(t, pg, "", "DROP DATABASE IF EXISTS "+n)
+		if ms != "" {
+			run(t, ms, "", "IF DB_ID(N'"+n+"') IS NOT NULL BEGIN ALTER DATABASE ["+n+"] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ["+n+"] END")
+		}
 	}
 	run(t, my, "", "CREATE DATABASE dbx_xf_src CHARACTER SET utf8mb4")
 	run(t, my, "dbx_xf_src",
@@ -165,6 +176,17 @@ func TestTransfer(t *testing.T) {
 		driver         db.Driver
 	}
 	sources := []end{{"mysql", my, "dbx_xf_src", db.MySQL}, {"pg", pg, "dbx_xf_src", db.Postgres}, {"sqlite", sq, "main", db.SQLite}}
+	if ms != "" {
+		run(t, ms, "", "CREATE DATABASE dbx_xf_src")
+		run(t, ms, "dbx_xf_src",
+			"CREATE TABLE parent (id int IDENTITY(1,1) PRIMARY KEY, name nvarchar(50) NOT NULL UNIQUE, active bit NOT NULL DEFAULT 1, price decimal(10,2) DEFAULT 0, created datetime2 DEFAULT SYSDATETIME(), note nvarchar(max), data varbinary(max), ver rowversion)",
+			"CREATE TABLE a_child (id int IDENTITY(1,1) PRIMARY KEY, parent_id int NOT NULL REFERENCES parent (id) ON DELETE CASCADE, label nvarchar(20))",
+			"CREATE INDEX a_child_label ON a_child (label)",
+			"SET IDENTITY_INSERT parent ON; INSERT INTO parent (id, name, active, price, created, note, data) VALUES (1, N'ก้อน', 1, 12.50, '2024-01-02 03:04:05', NULL, 0x00FF10), (2, N'two', 0, 0, '2023-12-31 23:59:59', N'it''s', NULL), (3, N'big', 1, 99999999.99, NULL, N'x', CAST(REPLICATE(CAST('a' AS varchar(max)), 1600000) AS varbinary(max))); SET IDENTITY_INSERT parent OFF",
+			"SET IDENTITY_INSERT a_child ON; INSERT INTO a_child (id, parent_id, label) VALUES (1, 1, N'a'), (2, 1, NULL), (3, 3, N'c'); SET IDENTITY_INSERT a_child OFF",
+			"CREATE VIEW v_parent AS SELECT id, name FROM parent")
+		sources = append(sources, end{"mssql", ms, "dbx_xf_src", db.MSSQL})
+	}
 
 	transfer := func(t *testing.T, req TransferReq) {
 		t.Helper()
@@ -223,7 +245,7 @@ func TestTransfer(t *testing.T) {
 		if v := q("SELECT data FROM parent WHERE id = 2"); v != "<null>" {
 			t.Errorf("%s→%s: data(2) = %q", src.name, dst.name, v)
 		}
-		blen := map[db.Driver]string{db.MySQL: "LENGTH(data)", db.Postgres: "octet_length(data)", db.SQLite: "length(data)"}[dst.driver]
+		blen := map[db.Driver]string{db.MySQL: "LENGTH(data)", db.Postgres: "octet_length(data)", db.SQLite: "length(data)", db.MSSQL: "DATALENGTH(data)"}[dst.driver]
 		if v := q("SELECT " + blen + " FROM parent WHERE id = 1"); v != "3" {
 			t.Errorf("%s→%s: data(1) length = %q", src.name, dst.name, v)
 		}
@@ -266,6 +288,12 @@ func TestTransfer(t *testing.T) {
 			{"pg-tunnel", pgT, "dbx_xf_tun_" + s.name, db.Postgres},
 			{"sqlite-tunnel", add("sqt-"+s.name, db.ConnConfig{Driver: db.SQLite, Via: db.ViaHTTP, Path: newFile("tun-" + s.name + ".sqlite"), HTTP: db.HTTPConfig{URL: url}}, db.Secrets{TunnelKey: key}), "main", db.SQLite},
 		}
+		if ms != "" {
+			dsts = append(dsts, end{"mssql", ms, "dbx_xf_from_" + s.name, db.MSSQL})
+		}
+		if msT != "" {
+			dsts = append(dsts, end{"mssql-tunnel", msT, "dbx_xf_tun_" + s.name, db.MSSQL})
+		}
 		for _, d := range dsts {
 			t.Run(s.name+"→"+d.name, func(t *testing.T) {
 				create := d.driver != db.SQLite
@@ -284,6 +312,35 @@ func TestTransfer(t *testing.T) {
 				}
 			})
 		}
+	}
+
+	// Backup and restore: a dump of each source loads into an empty database
+	// of the same engine and holds the same rows, view and next id.
+	for _, s := range sources {
+		t.Run("dump→restore "+s.name, func(t *testing.T) {
+			path := filepath.Join(dir, "dump-"+s.name+".sql")
+			id, err := a.StartDump(DumpReq{Conn: s.conn, DB: s.db, Structure: true, Data: true, Path: path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitJob(t, a, id)
+			d := end{s.name, s.conn, "dbx_xf_restore", s.driver}
+			switch s.driver {
+			case db.SQLite:
+				d.conn = add("sq-restore", db.ConnConfig{Driver: db.SQLite, Path: newFile("restore.sqlite")}, db.Secrets{})
+				d.db = "main"
+			case db.MSSQL:
+				run(t, s.conn, "", "IF DB_ID(N'dbx_xf_restore') IS NOT NULL BEGIN ALTER DATABASE [dbx_xf_restore] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [dbx_xf_restore] END", "CREATE DATABASE dbx_xf_restore")
+			default:
+				run(t, s.conn, "", "DROP DATABASE IF EXISTS dbx_xf_restore", "CREATE DATABASE dbx_xf_restore")
+			}
+			id, err = a.StartImport(ImportReq{Conn: d.conn, DB: d.db, Path: path, Format: "sql", StopOnError: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitJob(t, a, id)
+			check(t, s, d)
+		})
 	}
 
 	// A tunnel pinned to one database (the default since protocol v2): the
@@ -312,4 +369,25 @@ func TestTransfer(t *testing.T) {
 			}
 		}
 	})
+}
+
+func waitJob(t *testing.T, a *App, id string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		j, err := a.Job(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.State != "running" {
+			if j.State != "done" || len(j.Errors) > 0 {
+				t.Fatalf("%s: %s %s %v", j.Title, j.State, j.Message, j.Errors)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("job did not finish")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }

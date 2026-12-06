@@ -5,7 +5,7 @@ import { h, clear, on, emit, debounce } from './util.js';
 import { icon, kindIco } from './icons.js';
 import { menu, seg } from './ui.js';
 import { call, copyText } from './api.js';
-import { state, conn, live, connect, isConnecting, systemDatabases, setting, saveSetting } from './state.js';
+import { state, conn, live, connect, isConnecting, systemDatabases, setting, saveSetting, defaultSchema, hasSchemas } from './state.js';
 import * as act from './actions.js';
 
 const RH = 26;
@@ -154,8 +154,8 @@ export function expandDB(id, db) {
   if (!opened.has(dk)) {
     opened.add(dk);
     const c = conn(id);
-    const isPG = c && c.driver === 'postgres';
-    if (isPG) opened.add(k('s', id, db, 'public')), opened.add(k('g', id, db, 'public', 'table'));
+    const ds = c && defaultSchema[c.driver];
+    if (ds) opened.add(k('s', id, db, ds)), opened.add(k('g', id, db, ds, 'table'));
     else opened.add(k('g', id, db, '', 'table'));
   }
   loadObjects(id, db);
@@ -178,7 +178,7 @@ const has = (name, f) => !f || name.toLowerCase().includes(f);
 // f filters object names; '' shows everything.
 function groupRows(out, c, db, schema, list, depth, f) {
   for (const [kind, label] of GROUPS) {
-    const items = list.filter((o) => o.kind === kind && (c.driver !== 'postgres' || o.schema === schema));
+    const items = list.filter((o) => o.kind === kind && (!hasSchemas(c.driver) || o.schema === schema));
     if (!items.length) continue;
     const shown = items.filter((o) => has(o.name, f));
     if (f && !shown.length) continue;
@@ -238,7 +238,7 @@ function flatten() {
           if (!dOpen) continue;
           if (errors.has(dk)) sub.push({ key: dk + SEP + 'err', depth: depth0 + 2, type: 'msg', label: errors.get(dk) });
           if (!list) continue;
-          if (c.driver === 'postgres') {
+          if (hasSchemas(c.driver)) {
             for (const s of list.filter((o) => o.kind === 'schema')) {
               const sk = k('s', c.id, db, s.name);
               if (fo && !hasMatch(list, fo, s.name)) continue;
@@ -510,12 +510,13 @@ function showMenu(r, x, y) {
   } else if (r.type === 'db') {
     items = [
       { label: 'คิวรีใหม่', icon: 'query', key: 'Ctrl+T', action: () => act.newQuery({ conn: r.conn, db: r.db }) },
-      { label: 'สร้างตารางใหม่', icon: 'plus', disabled: ro, action: () => act.newTable({ conn: r.conn, db: r.db, schema: c.driver === 'postgres' ? 'public' : '' }) },
-      c.driver === 'postgres' ? { label: 'สร้าง schema…', icon: 'schema', disabled: ro, action: () => act.createSchema(r.conn, r.db) } : null,
+      { label: 'สร้างตารางใหม่', icon: 'plus', disabled: ro, action: () => act.newTable({ conn: r.conn, db: r.db, schema: defaultSchema[c.driver] || '' }) },
+      hasSchemas(c.driver) ? { label: 'สร้าง schema…', icon: 'schema', disabled: ro, action: () => act.createSchema(r.conn, r.db) } : null,
       '-',
       { label: 'นำเข้าไฟล์ SQL / CSV…', icon: 'upload', disabled: ro, action: () => act.importInto({ conn: r.conn, db: r.db }) },
       { label: 'สำรองฐานข้อมูล (dump)…', icon: 'archive', action: () => act.dumpDatabase({ conn: r.conn, db: r.db }) },
       { label: 'โอน/สำเนาไปยังที่อื่น…', icon: 'transfer', action: () => act.transferData({ conn: r.conn, db: r.db }) },
+      { label: 'เครื่องมือ: ตรวจสอบ ซ่อม บีบอัด เปลี่ยน engine/collation…', icon: 'wrench', action: () => act.maintenance({ conn: r.conn, db: r.db }) },
       '-',
       { label: 'รีเฟรช', icon: 'refresh', key: 'F5', action: () => loadObjects(r.conn, r.db, true) },
       { label: 'คัดลอกชื่อ', icon: 'copy', action: () => copyText(r.db) },
@@ -524,7 +525,7 @@ function showMenu(r, x, y) {
     ];
   } else if (r.type === 'schema') {
     items = [
-      { label: 'คิวรีใหม่', icon: 'query', action: () => act.newQuery({ conn: r.conn, db: r.db, sql: r.schema !== 'public' ? 'SET search_path TO ' + r.schema + ';\n' : '' }) },
+      { label: 'คิวรีใหม่', icon: 'query', action: () => act.newQuery({ conn: r.conn, db: r.db, sql: c.driver === 'postgres' && r.schema !== 'public' ? 'SET search_path TO ' + r.schema + ';\n' : '' }) },
       { label: 'สร้างตารางใหม่', icon: 'plus', disabled: ro, action: () => act.newTable({ conn: r.conn, db: r.db, schema: r.schema }) },
       { label: 'รีเฟรช', icon: 'refresh', action: () => loadObjects(r.conn, r.db, true) },
       '-',
@@ -550,6 +551,7 @@ function showMenu(r, x, y) {
       isTable ? { label: 'นำเข้า CSV เข้าตารางนี้…', icon: 'upload', disabled: ro, action: () => act.importInto({ conn: r.conn, db: r.db, schema: o.schema || '', table: o.name, format: 'csv' }) } : null,
       isTable || isView ? { label: 'สำรองเฉพาะตารางนี้…', icon: 'archive', action: () => act.dumpDatabase({ conn: r.conn, db: r.db, objects: [o] }) } : null,
       isTable ? { label: 'โอนตารางนี้ไปยังที่อื่น…', icon: 'transfer', action: () => act.transferData({ conn: r.conn, db: r.db, objects: [o] }) } : null,
+      isTable ? { label: 'เครื่องมือ: ตรวจสอบ ซ่อม บีบอัด เปลี่ยน engine/collation…', icon: 'wrench', action: () => act.maintenance({ conn: r.conn, db: r.db, objects: [o] }) } : null,
       '-',
       { label: 'คัดลอกชื่อ', icon: 'copy', action: () => copyText(o.name) },
       isTable || isView || o.kind === 'sequence' ? { label: 'เปลี่ยนชื่อ…', icon: 'edit', disabled: ro, action: () => act.renameObject(r.conn, r.db, o) } : null,

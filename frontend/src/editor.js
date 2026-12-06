@@ -3,7 +3,8 @@
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightSpecialChars, Decoration, placeholder as cmPlaceholder } from '@codemirror/view';
 import { EditorState, Compartment, StateField, StateEffect } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { sql, MySQL, MariaSQL, PostgreSQL, SQLite } from '@codemirror/lang-sql';
+import { sql, MySQL, MariaSQL, PostgreSQL, SQLite, MSSQL, StandardSQL } from '@codemirror/lang-sql';
+import { format as formatSQL } from 'sql-formatter';
 import { syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput } from '@codemirror/language';
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
@@ -57,8 +58,19 @@ const marks = StateField.define({
 function dialectFor(driver, version) {
   if (driver === 'postgres') return PostgreSQL;
   if (driver === 'sqlite') return SQLite;
+  if (driver === 'mssql') return MSSQL;
+  if (driver !== 'mysql') return StandardSQL;
   if (/mariadb/i.test(version || '')) return MariaSQL;
   return MySQL;
+}
+
+// sql-formatter's name for each engine.
+function formatterLanguage(driver, version) {
+  if (driver === 'postgres') return 'postgresql';
+  if (driver === 'sqlite') return 'sqlite';
+  if (driver === 'mssql') return 'transactsql';
+  if (driver === 'mysql') return /mariadb/i.test(version || '') ? 'mariadb' : 'mysql';
+  return 'sql';
 }
 
 /** Turns {"table": [cols], "schema.table": [cols]} into lang-sql's namespace. */
@@ -89,6 +101,8 @@ export function createEditor(parent, o = {}) {
     { key: 'Shift-Mod-Enter', run: run('all'), preventDefault: true },
     { key: 'F5', run: run('all'), preventDefault: true },
     { key: 'Mod-s', run: () => { if (o.onSave) o.onSave(); return true; }, preventDefault: true },
+    { key: 'Shift-Mod-s', run: () => { if (o.onSaveAs) o.onSaveAs(); return true; }, preventDefault: true },
+    { key: 'Shift-Mod-f', run: () => { api.format(); return true; }, preventDefault: true },
   ];
   const view = new EditorView({
     parent,
@@ -123,7 +137,7 @@ export function createEditor(parent, o = {}) {
       ],
     }),
   });
-  return {
+  const api = {
     view,
     getText: () => view.state.doc.toString(),
     setText(text) {
@@ -169,7 +183,25 @@ export function createEditor(parent, o = {}) {
     clearMarks() {
       view.dispatch({ effects: setMarks.of(Decoration.none) });
     },
+    /** format() lays out the selection, or the whole text, with the engine's rules. */
+    format() {
+      const r = view.state.selection.main;
+      const from = r.empty ? 0 : r.from, to = r.empty ? view.state.doc.length : r.to;
+      const text = view.state.sliceDoc(from, to);
+      if (!text.trim()) return true;
+      let out;
+      try {
+        out = formatSQL(text, { language: formatterLanguage(driver, version), keywordCase: 'upper', tabWidth: 2, linesBetweenQueries: 1 });
+      } catch (e) {
+        if (o.onError) o.onError(new Error('จัดรูปแบบไม่ได้: ' + String(e.message || e).split('\n')[0]));
+        return false;
+      }
+      if (out !== text) view.dispatch({ changes: { from, to, insert: out }, selection: { anchor: from, head: from + out.length } });
+      view.focus();
+      return true;
+    },
     focus: () => view.focus(),
     destroy: () => view.destroy(),
   };
+  return api;
 }

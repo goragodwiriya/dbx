@@ -1,5 +1,6 @@
 // Workspace tabs. Each tab holds a view: {el, onShow, onHide, canClose, destroy, status}.
 import { h, $, clear, uid, emit, on } from './util.js';
+import { call } from './api.js';
 import { icon } from './icons.js';
 import { menu, confirmBox } from './ui.js';
 import { conn, live } from './state.js';
@@ -81,6 +82,7 @@ export function openTab(o) {
     setTitle(t) { tab.title = t; renderBar(); },
     setDirty(d) { if (tab.dirty !== !!d) { tab.dirty = !!d; renderBar(); } },
     setDB(db) { tab.db = db; updateStatus(); },
+    setConn(id) { tab.conn = id; tab.db = ''; renderBar(); updateStatus(); },
     status() { updateStatus(); },
   };
   const i = active ? tabs.indexOf(active) + 1 : tabs.length;
@@ -131,15 +133,37 @@ export async function closeTabs(list) {
   return true;
 }
 
-/** Closes the tabs of a connection (after delete or disconnect). */
+/** Closes the tabs of a connection (after delete or disconnect). Tabs that
+ * hold a SQL file stay open, detached from the connection. */
 export async function closeConnTabs(connID, ask) {
-  const list = tabs.filter((t) => t.conn === connID);
-  if (!list.length) return true;
-  if (ask && !(await confirmBox({ title: 'ปิดแท็บ', message: `ปิด ${list.length} แท็บของการเชื่อมต่อนี้?` }))) return false;
-  return closeTabs(list);
+  const mine = tabs.filter((t) => t.conn === connID);
+  const files = mine.filter((t) => t.path && t.view.detach);
+  const list = mine.filter((t) => !files.includes(t));
+  if (ask && list.length && !(await confirmBox({ title: 'ปิดแท็บ', message: `ปิด ${list.length} แท็บของการเชื่อมต่อนี้?` + (files.length ? ` (แท็บไฟล์ SQL ${files.length} แท็บยังเปิดไว้ แต่ไม่ผูกกับการเชื่อมต่อ)` : '') }))) return false;
+  if (!(await closeTabs(list))) return false;
+  for (const t of files) await t.view.detach();
+  return true;
 }
 
+let unsavedSent = 0;
+// The desktop window asks before closing while any tab holds unsaved work.
+function reportUnsaved() {
+  const n = tabs.filter((t) => t.dirty).length;
+  if (n !== unsavedSent) {
+    unsavedSent = n;
+    call('SetUnsaved', n).catch(() => {});
+  }
+}
+
+let shownTitle = '';
 function renderBar() {
+  reportUnsaved();
+  const title = active ? active.title + (active.dirty ? ' •' : '') + ' — DBX' : 'DBX';
+  if (title !== shownTitle) {
+    shownTitle = title;
+    document.title = title;
+    if (window.runtime && window.runtime.WindowSetTitle) window.runtime.WindowSetTitle(title);
+  }
   if (!tabbar) return;
   clear(tabbar);
   if (tabtools) {
@@ -175,7 +199,7 @@ function renderBar() {
 
 function tabTip(t) {
   const c = t.conn && conn(t.conn);
-  return [t.title, c ? c.name + (t.db ? ' › ' + t.db : '') : ''].filter(Boolean).join('\n');
+  return [t.path || t.title, c ? c.name + (t.db ? ' › ' + t.db : '') : t.path ? 'ยังไม่ได้เลือกการเชื่อมต่อ' : ''].filter(Boolean).join('\n');
 }
 
 export function updateStatus() {
@@ -194,7 +218,7 @@ export function updateStatus() {
       c.env === 'prod' ? h('span.env.prod', { style: { padding: '0 6px', borderRadius: '3px' } }, 'PRODUCTION') : null,
     ].filter(Boolean));
   } else {
-    statusbar.append(h('span', 'DBX — จัดการฐานข้อมูล MySQL / MariaDB / PostgreSQL / SQLite'));
+    statusbar.append(h('span', 'DBX — จัดการฐานข้อมูล MySQL / MariaDB / PostgreSQL / SQLite / SQL Server และแก้ไฟล์ SQL'));
   }
   statusbar.append(h('span.sp'));
   const extra = t && t.view && t.view.status ? t.view.status() : null;
@@ -205,5 +229,8 @@ function shortVersion(v) {
   const m = v.match(/^(\d+\.\d+(\.\d+)?)(-\d+)?-?(MariaDB)?/i);
   if (/mariadb/i.test(v) && m) return 'MariaDB ' + m[1];
   if (/^PostgreSQL/i.test(v)) return v.split(' ').slice(0, 2).join(' ');
+  const ms = v.match(/^Microsoft SQL Server (\d{4}|vNext)/);
+  if (ms) return ms[1];
+  if (/^Microsoft SQL Azure/.test(v)) return '(Azure)';
   return v.length > 30 ? v.slice(0, 30) + '…' : v;
 }

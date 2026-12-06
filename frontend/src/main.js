@@ -4,7 +4,7 @@ import { icon } from './icons.js';
 import { call, isDesktop } from './api.js';
 import { toast, fail, modal, chk, dragResize } from './ui.js';
 import { state, loadConnections, setting, saveSetting } from './state.js';
-import { initTabs, refreshWelcome, allTabs } from './tabs.js';
+import { initTabs, refreshWelcome, allTabs, closeTabs } from './tabs.js';
 import { initTree, current } from './tree.js';
 import { initJobs } from './dialogs/jobs.js';
 import { welcomeView } from './views/welcome.js';
@@ -39,6 +39,7 @@ function topbar() {
     h('div.brand', h('img', { src: 'icon.svg', alt: '' }), 'DBX'),
     btn('plus', 'การเชื่อมต่อ', 'เพิ่มการเชื่อมต่อใหม่', () => act.newConnection()),
     btn('query', 'คิวรีใหม่', 'เปิดหน้าคิวรีใหม่ (Ctrl+T)', () => act.newQuery()),
+    btn('open', 'เปิดไฟล์', 'เปิดไฟล์ SQL มาแก้ในตัวแก้ (Ctrl+O)', () => act.pickSqlFile()),
     h('span.sep'),
     btn('upload', 'นำเข้า', 'นำเข้าไฟล์ SQL หรือ CSV สู่ฐานข้อมูลที่เลือก', () => { const c = needDB('นำเข้า'); if (c) act.importInto({ conn: c.conn, db: c.db, schema: c.obj && c.obj.kind === 'table' ? c.obj.schema || '' : '', table: c.obj && c.obj.kind === 'table' ? c.obj.name : '', format: c.obj && c.obj.kind === 'table' ? 'csv' : 'sql' }); }),
     btn('download', 'ส่งออก', 'ส่งออกข้อมูลของตารางที่เลือก', () => {
@@ -50,6 +51,10 @@ function topbar() {
     btn('transfer', 'โอนข้อมูล', 'คัดลอกตารางหรือทั้งฐานข้อมูลไปยังการเชื่อมต่ออื่น (ข้ามชนิดฐานข้อมูลได้)', () => {
       const c = current();
       act.transferData(c.conn ? { conn: c.conn, db: c.db, objects: c.obj && c.obj.kind === 'table' ? [c.obj] : undefined } : {});
+    }),
+    btn('wrench', 'เครื่องมือ', 'ตรวจสอบ ซ่อม บีบอัด อัปเดตสถิติ เปลี่ยน engine/collation ล้างข้อมูล … ของฐานข้อมูลหรือตารางที่เลือก', () => {
+      const c = needDB('เครื่องมือ');
+      if (c) act.maintenance({ conn: c.conn, db: c.db, objects: c.obj && c.obj.kind === 'table' ? [c.obj] : undefined });
     }),
     h('span.sp'),
     jobsBtn,
@@ -102,6 +107,9 @@ function keys() {
     if (ctrl && !e.shiftKey && e.key.toLowerCase() === 't') {
       e.preventDefault();
       act.newQuery();
+    } else if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      act.pickSqlFile();
     }
   });
   // The page's own context menu is useless here, except where text is edited.
@@ -140,7 +148,29 @@ async function start() {
   } catch (e) {
     fail(e);
   }
-  if (!state.conns.length) setTimeout(() => act.newConnection(), 200);
+  desktopEvents();
+  const files = await call('TakeFiles').catch(() => []);
+  if (files && files.length) await act.openSqlFiles(files);
+  else if (!state.conns.length) setTimeout(() => act.newConnection(), 200);
+}
+
+// Files handed over while the window is open ("Open With DBX", a drop), and
+// the close button while tabs hold unsaved work.
+function desktopEvents() {
+  const rt = window.runtime;
+  if (!rt || !rt.EventsOn) return;
+  rt.EventsOn('dbx:files', async () => {
+    try {
+      await act.openSqlFiles(await call('TakeFiles'));
+    } catch (e) {
+      fail(e);
+    }
+  });
+  rt.EventsOn('dbx:close', async () => {
+    if (document.querySelector('.overlay')) return;
+    const dirty = allTabs().filter((t) => t.dirty);
+    if (await closeTabs(dirty)) call('Quit');
+  });
 }
 
 // Desktop bindings appear a moment after the page loads.

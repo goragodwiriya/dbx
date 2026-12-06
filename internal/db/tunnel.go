@@ -378,10 +378,10 @@ func (t *tunnelExecutor) connParams() map[string]any {
 	if t.cfg.HTTP.SiteConfig {
 		return nil
 	}
-	drv := map[Driver]string{MySQL: "mysql", Postgres: "pgsql", SQLite: "sqlite"}[t.cfg.Driver]
+	drv := phpDriver[t.cfg.Driver]
 	port := t.cfg.Port
 	if port == 0 {
-		port = map[Driver]int{MySQL: 3306, Postgres: 5432}[t.cfg.Driver]
+		port = map[Driver]int{MySQL: 3306, Postgres: 5432, MSSQL: 1433}[t.cfg.Driver]
 	}
 	host := t.cfg.Host
 	if host == "" {
@@ -389,6 +389,9 @@ func (t *tunnelExecutor) connParams() map[string]any {
 	}
 	return map[string]any{"driver": drv, "host": host, "port": port, "user": t.cfg.User, "pass": t.sec.Password, "dbname": t.cfg.Database, "path": t.cfg.Path}
 }
+
+// phpDriver is each engine's PDO driver name.
+var phpDriver = map[Driver]string{MySQL: "mysql", Postgres: "pgsql", SQLite: "sqlite", MSSQL: "sqlsrv"}
 
 // Ping asks the tunnel about its host and, with connect, tries the database.
 func (t *tunnelExecutor) Ping(ctx context.Context, connect bool) (*TunnelInfo, error) {
@@ -400,7 +403,7 @@ func (t *tunnelExecutor) Ping(ctx context.Context, connect bool) (*TunnelInfo, e
 	if err := t.call(ctx, req, &info); err != nil {
 		return nil, err
 	}
-	if info.SiteConfig && info.Site != nil && t.cfg.HTTP.SiteConfig && info.Site["driver"] != map[Driver]string{MySQL: "mysql", Postgres: "pgsql", SQLite: "sqlite"}[t.cfg.Driver] {
+	if info.SiteConfig && info.Site != nil && t.cfg.HTTP.SiteConfig && info.Site["driver"] != phpDriver[t.cfg.Driver] {
 		return nil, errors.New("ชนิดฐานข้อมูลที่เลือกไม่ตรงกับค่าของเว็บไซต์")
 	}
 	t.mu.Lock()
@@ -438,7 +441,11 @@ func (t *tunnelExecutor) Exec(ctx context.Context, db string, stmts []Stmt, opt 
 	}
 	ws := make([]wireStmt, len(stmts))
 	for i, s := range stmts {
-		ws[i] = wireStmt{SQL: s.SQL, Params: s.Params, Rows: ReturnsRows(s.SQL, t.cfg.Driver)}
+		sql, params := s.SQL, s.Params
+		if t.cfg.Driver == MSSQL {
+			sql, params = InlineNulls(sql, params) // see RebindAt
+		}
+		ws[i] = wireStmt{SQL: sql, Params: params, Rows: ReturnsRows(s.SQL, t.cfg.Driver)}
 	}
 	req := map[string]any{"op": "exec", "db": db, "stmts": ws, "tx": opt.Tx, "limit": limit, "maxBytes": maxBytes, "stopOnError": opt.StopOnError, "requireRow": opt.RequireRow}
 	if opt.FullBinary {

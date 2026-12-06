@@ -2,8 +2,8 @@
 import { h } from './util.js';
 import { call } from './api.js';
 import { toast, fail, confirmBox, promptBox, modal, reviewPlan, select, chk } from './ui.js';
-import { state, conn, live, connect, disconnect, loadConnections, qualified } from './state.js';
-import { openTab, closeConnTabs, allTabs, closeTab } from './tabs.js';
+import { state, conn, live, connect, disconnect, loadConnections, qualified, displayName } from './state.js';
+import { openTab, closeConnTabs, allTabs, closeTab, activeTab, showTab } from './tabs.js';
 import * as tree from './tree.js';
 import { dataView } from './views/data.js';
 import { queryView } from './views/query.js';
@@ -12,8 +12,9 @@ import { ddlView } from './views/ddl.js';
 import { connectionDialog } from './dialogs/connection.js';
 import { exportDialog, dumpDialog, importDialog } from './dialogs/transfer.js';
 import { transferDialog } from './dialogs/xfer.js';
+import { toolsDialog } from './dialogs/tools.js';
 
-const ref = (o) => (o.schema && o.schema !== 'public' ? o.schema + '.' : '') + o.name;
+const ref = (o) => displayName(o);
 
 // ---- connections ----
 
@@ -102,36 +103,90 @@ export async function removeTunnel(id) {
 // ---- tabs ----
 
 let qn = 0;
+// The connection and database a new editor tab should use: the one being
+// worked on (active tab, then the tree), as long as it is connected.
+function workingContext() {
+  const t = activeTab();
+  if (t && t.conn && live(t.conn)) return { conn: t.conn, db: t.db || '' };
+  const cur = tree.current();
+  if (cur.conn && live(cur.conn)) return { conn: cur.conn, db: cur.db || '' };
+  const open = state.conns.filter((c) => live(c.id));
+  if (open.length === 1) return { conn: open[0].id, db: '' };
+  return { conn: '', db: '' };
+}
+
 export async function newQuery(o = {}) {
   let id = o.conn;
-  if (!id) {
+  if (!id && !o.explicit) {
     const cur = tree.current();
     id = cur.conn;
     if (!o.db) o.db = cur.db;
   }
-  if (!id) {
+  if (!id && !o.explicit) {
     const open = state.conns.filter((c) => live(c.id));
     if (open.length === 1) id = open[0].id;
     else if (state.conns.length === 1) id = state.conns[0].id;
-    else {
-      toast(state.conns.length ? 'เลือกการเชื่อมต่อหรือฐานข้อมูลในรายการทางซ้ายก่อน' : 'เพิ่มการเชื่อมต่อก่อน');
-      if (!state.conns.length) newConnection();
-      return;
+  }
+  let db = o.db || '';
+  if (id) {
+    try {
+      const l = await connect(id);
+      const c = conn(id);
+      if (!db) db = c.database || '';
+      if (!db && l.databases && l.databases.length === 1) db = l.databases[0];
+    } catch (e) {
+      fail(e);
+      id = '';
+      db = '';
     }
   }
+  qn++;
+  return openTab({
+    key: o.path ? 'file\u0001' + o.path : undefined,
+    title: o.title || 'คิวรี ' + qn,
+    icon: 'query',
+    conn: id || '',
+    db,
+    make: (tab) => queryView(tab, { sql: o.sql || '', path: o.path, run: o.run }),
+  });
+}
+
+// ---- SQL files ----
+
+/**
+ * openSqlFile(file, intoTab?) opens a file read by the app ({path, name, text,
+ * error}) in the editor: an already open tab of that file is shown, an empty
+ * tab is reused, otherwise a new tab joins the connection being worked on.
+ */
+export async function openSqlFile(f, intoTab) {
+  if (!f) return;
+  if (f.error) return toast(f.error, 'err');
+  const same = allTabs().find((t) => t.path === f.path);
+  if (same) return showTab(same);
+  const t = intoTab || activeTab();
+  if (t && t.view && t.view.isBlank && t.view.isBlank() && !t.dirty) {
+    t.view.loadFile(f);
+    return t;
+  }
+  const ctx = workingContext();
+  return newQuery({ conn: ctx.conn || '', db: ctx.db, sql: f.text, path: f.path, title: f.name, explicit: true });
+}
+
+export async function openSqlFiles(list) {
+  for (const f of list || []) await openSqlFile(f);
+}
+
+export async function pickSqlFile() {
   try {
-    const l = await connect(id);
-    const c = conn(id);
-    let db = o.db || c.database || '';
-    if (!db && l.databases && l.databases.length === 1) db = l.databases[0];
-    qn++;
-    openTab({
-      title: o.title || 'คิวรี ' + qn,
-      icon: 'query',
-      conn: id,
-      db,
-      make: (tab) => queryView(tab, { sql: o.sql || '', path: o.path, run: o.run }),
-    });
+    await openSqlFile(await call('OpenSQLFile'));
+  } catch (e) {
+    fail(e);
+  }
+}
+
+export async function openRecent(path) {
+  try {
+    await openSqlFile(await call('OpenRecent', path));
   } catch (e) {
     fail(e);
   }
@@ -230,6 +285,11 @@ export async function createDatabase(id) {
   } else if (c.driver === 'postgres') {
     cs = select([['', 'ค่าเริ่มต้น'], 'UTF8', 'LATIN1', 'SQL_ASCII'], 'UTF8');
     body.append(h('label', 'Encoding'), cs);
+  } else if (c.driver === 'mssql' && charsets.length) {
+    const ch = charsets[0];
+    const thai = (ch.collations || []).includes('Thai_CI_AS') ? 'Thai_CI_AS' : '';
+    coll = select([['', 'ค่าเริ่มต้นของเซิร์ฟเวอร์' + (ch.default ? ' (' + ch.default + ')' : '')], ...(ch.collations || [])], thai);
+    body.append(h('label', 'Collation'), coll, h('span'), h('div.muted', { style: { fontSize: '12px' } }, 'Thai_CI_AS เรียงและเทียบภาษาไทยถูกต้อง ไม่สนตัวพิมพ์เล็ก/ใหญ่'));
   }
   const m = modal({
     title: 'สร้างฐานข้อมูลใหม่', icon: 'db', body,
@@ -312,3 +372,4 @@ export const exportTable = (o) => exportDialog(o);
 export const dumpDatabase = (o) => dumpDialog(o);
 export const importInto = (o) => importDialog(o);
 export const transferData = (o) => transferDialog(o);
+export const maintenance = (o) => toolsDialog(o);

@@ -3,7 +3,7 @@ import { h, clear } from '../util.js';
 import { icon, kindIco } from '../icons.js';
 import { call } from '../api.js';
 import { modal, seg, chk, select, toast, fail } from '../ui.js';
-import { conn } from '../state.js';
+import { conn, displayName, defaultSchema } from '../state.js';
 import * as tree from '../tree.js';
 import { watch } from './jobs.js';
 
@@ -37,7 +37,7 @@ export function exportDialog(o) {
     bom.classList.toggle('hidden', !(format === 'csv' || format === 'tsv'));
   };
   const form = h('div.form',
-    h('label', 'ข้อมูลจาก'), o.sql ? h('pre.sql', { style: { maxHeight: '120px' } }, o.sql) : h('span', h('b', (o.schema && o.schema !== 'public' ? o.schema + '.' : '') + o.table), h('span.muted', ' ใน ' + o.db)),
+    h('label', 'ข้อมูลจาก'), o.sql ? h('pre.sql', { style: { maxHeight: '120px' } }, o.sql) : h('span', h('b', displayName({ schema: o.schema, name: o.table })), h('span.muted', ' ใน ' + o.db)),
     o.sql ? null : h('label', 'WHERE'), o.sql ? null : where,
     h('label', 'รูปแบบ'), seg([['csv', 'CSV'], ['tsv', 'TSV'], ['json', 'JSON'], ['sql', 'SQL INSERT'], ['html', 'HTML']], format, (v) => { format = v; fixExt(); }),
     h('span'), bom,
@@ -86,7 +86,7 @@ export async function dumpDialog(o) {
   for (const x of list) {
     const cb = h('input', { type: 'checkbox', checked: !only || only.has((x.schema || '') + '.' + x.name + '.' + x.kind) });
     boxes.push([cb, x]);
-    listEl.append(h('label.li', cb, kindIco(x.kind), h('span.grow', (x.schema && x.schema !== 'public' ? x.schema + '.' : '') + x.name), h('span.muted', { style: { fontSize: '11px' } }, KIND_LABEL[x.kind] || x.kind)));
+    listEl.append(h('label.li', cb, kindIco(x.kind), h('span.grow', displayName(x)), h('span.muted', { style: { fontSize: '11px' } }, KIND_LABEL[x.kind] || x.kind)));
   }
   if (!list.length) listEl.append(h('div.li.muted', 'ฐานข้อมูลนี้ว่าง'));
   const all = (v) => boxes.forEach(([cb]) => { cb.checked = v; });
@@ -142,7 +142,7 @@ export async function importDialog(o) {
   let list = tree.objectsOf(o.conn, o.db) || (await tree.loadObjects(o.conn, o.db).catch(() => [])) || [];
   const tables = list.filter((x) => x.kind === 'table');
   const tKey = (x) => (x.schema || '') + '\u0001' + x.name;
-  const tableSel = select([['', '— เลือกตาราง —'], ...tables.map((x) => [tKey(x), (x.schema && x.schema !== 'public' ? x.schema + '.' : '') + x.name])], o.table ? (o.schema || (c.driver === 'postgres' ? 'public' : '')) + '\u0001' + o.table : '', () => loadTable());
+  const tableSel = select([['', '— เลือกตาราง —'], ...tables.map((x) => [tKey(x), displayName(x)])], o.table ? (o.schema || defaultSchema[c.driver] || '') + '\u0001' + o.table : '', () => loadTable());
   const path = pathField(async () => {
     const p = await call('PickOpenPath', 'เลือกไฟล์ที่จะนำเข้า', [{ name: 'SQL / CSV', pattern: '*.sql;*.sql.gz;*.gz;*.csv;*.tsv;*.txt' }]);
     if (p) setTimeout(() => fileChanged(p), 0);

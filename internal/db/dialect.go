@@ -196,6 +196,8 @@ func NewDialect(d Driver, version string) Dialect {
 		return &mysqlDialect{maria: strings.Contains(strings.ToLower(version), "mariadb")}
 	case Postgres:
 		return &pgDialect{}
+	case MSSQL:
+		return &mssqlDialect{}
 	default:
 		return &sqliteDialect{}
 	}
@@ -206,6 +208,8 @@ func VersionSQL(d Driver) string {
 	switch d {
 	case SQLite:
 		return "SELECT 'SQLite ' || sqlite_version()"
+	case MSSQL:
+		return "SELECT @@VERSION"
 	default:
 		return "SELECT VERSION()"
 	}

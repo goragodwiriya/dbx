@@ -179,10 +179,12 @@ func (a *App) ExecPlan(id, database string, p db.Plan) (*PlanResult, error) {
 	}
 	out.Ms = float64(time.Since(start).Microseconds()) / 1000
 	l.forget(database)
-	var hist []store.HistoryItem
-	for _, r := range out.Results {
-		hist = append(hist, store.HistoryItem{Time: time.Now(), Conn: id, DB: database, SQL: r.SQL, Ms: r.Ms, Error: r.Error})
+	if l.keepHistory() {
+		var hist []store.HistoryItem
+		for _, r := range out.Results {
+			hist = append(hist, store.HistoryItem{Time: time.Now(), Conn: id, DB: database, SQL: r.SQL, Ms: r.Ms, Error: r.Error})
+		}
+		a.store.AddHistory(hist...)
 	}
-	a.store.AddHistory(hist...)
 	return out, nil
 }

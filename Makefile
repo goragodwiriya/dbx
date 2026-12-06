@@ -10,7 +10,7 @@ PREFIX  ?= $(HOME)/.local
 GOFLAGS ?= -trimpath
 LDFLAGS ?= -s -w
 
-.PHONY: all frontend build serve watch test it vet install uninstall clean
+.PHONY: sql-default all frontend build serve watch test it vet install uninstall clean
 
 all: frontend build
 
@@ -40,14 +40,24 @@ test:
 # Integration tests against real servers, e.g.
 #   make it DBX_MYSQL=127.0.0.1:3307 DBX_PG=127.0.0.1:5433
 # (user dbx/dbx on MySQL, postgres/dbx on PostgreSQL; needs php-cli with pdo_mysql/pdo_pgsql/pdo_sqlite)
+# SQL Server too: DBX_MSSQL=127.0.0.1:1433 with the sa password in the environment as DBX_MSSQL_PW,
+# and DBX_MSSQL_TUNNEL=1 to test it through the tunnel (needs pdo_sqlsrv)
 it:
-	DBX_IT=1 DBX_MYSQL=$(DBX_MYSQL) DBX_PG=$(DBX_PG) go test -count=1 -run "Integration|Transfer" ./internal/db/ ./internal/app/
+	DBX_IT=1 DBX_MYSQL=$(DBX_MYSQL) DBX_PG=$(DBX_PG) DBX_MSSQL=$(DBX_MSSQL) DBX_MSSQL_TUNNEL=$(DBX_MSSQL_TUNNEL) \
+		go test -count=1 -run "Integration|Transfer|Maintenance" ./internal/db/ ./internal/app/
 
 install: all
 	install -Dm755 $(BIN) $(PREFIX)/bin/dbx
 	install -Dm644 assets/icon.png $(PREFIX)/share/icons/hicolor/256x256/apps/dbx.png
-	install -Dm644 assets/dbx.desktop $(PREFIX)/share/applications/dbx.desktop
+	install -d $(PREFIX)/share/applications
+	sed 's|^Exec=dbx|Exec=$(PREFIX)/bin/dbx|' assets/dbx.desktop > $(PREFIX)/share/applications/dbx.desktop
+	chmod 644 $(PREFIX)/share/applications/dbx.desktop
 	-update-desktop-database $(PREFIX)/share/applications 2>/dev/null
+	@echo "ติดตั้งแล้ว: คลิกขวาที่ไฟล์ .sql › เปิดด้วย DBX  (ตั้งเป็นโปรแกรมหลักของ .sql: make sql-default)"
+
+# Make DBX the default program for .sql files (asks nothing, undo with xdg-mime).
+sql-default:
+	xdg-mime default dbx.desktop application/sql text/x-sql application/x-sql
 
 uninstall:
 	rm -f $(PREFIX)/bin/dbx $(PREFIX)/share/icons/hicolor/256x256/apps/dbx.png $(PREFIX)/share/applications/dbx.desktop

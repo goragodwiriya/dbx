@@ -68,16 +68,12 @@ func Build(o Options) (string, error) {
 				return "", fmt.Errorf("ระบุไฟล์ SQLite บนเซิร์ฟเวอร์ก่อนสร้าง tunnel")
 			}
 			target = "array('driver' => 'sqlite', 'path' => " + phpString(t.Path) + ")"
-		case "mysql", "pgsql":
+		case "mysql", "pgsql", "sqlsrv":
 			if t.Host == "" {
 				t.Host = "localhost"
 			}
 			if t.Port == 0 {
-				if t.Driver == "mysql" {
-					t.Port = 3306
-				} else {
-					t.Port = 5432
-				}
+				t.Port = map[string]int{"mysql": 3306, "pgsql": 5432, "sqlsrv": 1433}[t.Driver]
 			}
 			if t.Port < 1 || t.Port > 65535 || t.Database == "" || t.User == "" || strings.ContainsAny(t.Database+t.Host, ";\x00\r\n") {
 				return "", fmt.Errorf("ระบุ host, port, ผู้ใช้ และฐานข้อมูลปลายทางให้ครบและถูกต้อง")

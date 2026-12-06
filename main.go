@@ -1,7 +1,7 @@
 // DBX — a database manager for MySQL/MariaDB, PostgreSQL and SQLite that can
 // reach a server directly, over SSH, or through a single PHP file on a web host.
 //
-//	dbx                 open the desktop window
+//	dbx [file.sql …]    open the desktop window (and the files in the editor)
 //	dbx serve [-port N] [-open=false]
 //	                    run in the browser instead (loopback only)
 //	dbx tunnel [-key K] write tunnel.php to stdout
@@ -10,7 +10,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -87,14 +89,15 @@ func main() {
 			return
 		}
 	}
-	desktop()
+	desktop(os.Args[1:])
 }
 
 func usage() {
 	fmt.Print(`DBX ` + app.Version + ` — จัดการฐานข้อมูล MySQL/MariaDB, PostgreSQL, SQLite
 
   dbx                    เปิดหน้าต่างโปรแกรม
-  dbx serve              ใช้งานผ่านเบราว์เซอร์แทน (ฟังเฉพาะ 127.0.0.1)
+  dbx ไฟล์.sql …         เปิดไฟล์ SQL ในตัวแก้ (ถ้าโปรแกรมเปิดอยู่แล้ว จะเปิดในหน้าต่างเดิม)
+  dbx serve [ไฟล์.sql …]  ใช้งานผ่านเบราว์เซอร์แทน (ฟังเฉพาะ 127.0.0.1)
       -port N            พอร์ต (ค่าเริ่มต้น 0 = สุ่ม)
       -open=false        ไม่ต้องเปิดเบราว์เซอร์ให้
   dbx tunnel -help       ตัวเลือกสร้าง tunnel สำหรับฐานที่ระบุ (อ่านอย่างเดียว อายุ 1 วัน)
@@ -131,9 +134,20 @@ func (w wailsDialogs) OpenFile(title string, f []app.Filter) (string, error) {
 	return runtime.OpenFileDialog(w.ctx, runtime.OpenDialogOptions{Title: title, Filters: filters(f)})
 }
 
-func desktop() {
+// instanceID ties the single-instance lock to the configuration folder, so a
+// second DBX with its own DBX_HOME (tests, a portable copy) runs on its own.
+func instanceID() string {
+	dir, _ := store.Dir()
+	sum := sha256.Sum256([]byte(dir))
+	return "dbx-" + hex.EncodeToString(sum[:6])
+}
+
+func desktop(files []string) {
 	assets := ui()
 	a := app.New(openStore(), nil, "desktop")
+	wd, _ := os.Getwd()
+	app.QueueFiles(a, files, wd)
+	var winCtx context.Context
 	err := wails.Run(&options.App{
 		Title:            "DBX",
 		Width:            1320,
@@ -142,9 +156,30 @@ func desktop() {
 		MinHeight:        560,
 		BackgroundColour: &options.RGBA{R: 255, G: 255, B: 255, A: 255},
 		AssetServer:      &assetserver.Options{Assets: assets},
-		OnStartup:        func(ctx context.Context) { app.SetDialogs(a, wailsDialogs{ctx}) },
-		OnShutdown:       func(context.Context) { app.Shutdown(a) },
-		Bind:             []any{a},
+		OnStartup: func(ctx context.Context) {
+			winCtx = ctx
+			app.SetDialogs(a, wailsDialogs{ctx})
+			app.SetNotify(a, func(event string) { runtime.EventsEmit(ctx, event) })
+			app.SetQuit(a, func() { runtime.Quit(ctx) })
+			// Files dropped on the window open in the editor.
+			runtime.OnFileDrop(ctx, func(_, _ int, paths []string) { app.QueueFiles(a, paths, "") })
+		},
+		OnBeforeClose: func(context.Context) bool { return app.BeforeClose(a) },
+		OnShutdown:    func(context.Context) { app.Shutdown(a) },
+		Bind:          []any{a},
+		// "Open With DBX" on a running DBX opens the file in the same window.
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId: instanceID(),
+			OnSecondInstanceLaunch: func(d options.SecondInstanceData) {
+				if winCtx == nil {
+					return
+				}
+				app.QueueFiles(a, d.Args, d.WorkingDirectory)
+				runtime.WindowUnminimise(winCtx)
+				runtime.WindowShow(winCtx)
+			},
+		},
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
 		Linux: &linux.Options{
 			Icon:             iconPNG,
 			ProgramName:      "dbx",
@@ -166,6 +201,8 @@ func serve(args []string) {
 
 	assets := ui()
 	a := app.New(openStore(), app.BrowserDialogs{}, "browser")
+	wd, _ := os.Getwd()
+	app.QueueFiles(a, fl.Args(), wd)
 	token := app.NewToken()
 	ln, err := app.Listen(*port)
 	if err != nil {
