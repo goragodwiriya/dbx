@@ -100,10 +100,12 @@ func usage() {
   dbx serve [ไฟล์.sql …]  ใช้งานผ่านเบราว์เซอร์แทน (ฟังเฉพาะ 127.0.0.1)
       -port N            พอร์ต (ค่าเริ่มต้น 0 = สุ่ม)
       -open=false        ไม่ต้องเปิดเบราว์เซอร์ให้
-  dbx tunnel -help       ตัวเลือกสร้าง tunnel สำหรับฐานที่ระบุ (อ่านอย่างเดียว อายุ 1 วัน)
+  dbx tunnel -help       ตัวเลือกสร้าง tunnel (ค่าเริ่มต้น: อ่านอย่างเดียว อายุ 1 วัน)
       -key K             กุญแจ (ไม่ใส่ = สร้างใหม่และแสดงไว้ที่ stderr)
       -readonly          ให้ tunnel รันได้แค่คำสั่งอ่าน
       -site              ใช้ค่าเชื่อมต่อฐานข้อมูลของเว็บ (Kotchasan/WordPress/Laravel)
+      -database D        ผูกกับฐานข้อมูลนี้ (ไม่ใส่ = ทุกฐานที่ผู้ใช้มีสิทธิ์)
+      -no-expiry         ไม่มีวันหมดอายุ (ยกเลิกได้ด้วยการลบไฟล์หรือเปลี่ยนกุญแจ)
   dbx version
 
 ที่เก็บการตั้งค่า: $DBX_HOME หรือ ~/.config/dbx
@@ -240,6 +242,7 @@ func writeTunnel(args []string) {
 	site := fl.Bool("site", false, "use the web site's own database settings")
 	out := fl.String("o", "", "write to this file instead of stdout")
 	days := fl.Int("days", 1, "validity in days (1-90)")
+	never := fl.Bool("no-expiry", false, "never expire (delete the file or change the key to revoke it)")
 	ips := fl.String("allow-ips", "", "comma-separated IP addresses or CIDRs")
 	external := fl.Bool("external-key", false, "load DBX_TUNNEL_KEY from the PHP environment")
 	client := fl.Bool("client-target", false, "allow client-selected database targets")
@@ -260,7 +263,7 @@ func writeTunnel(args []string) {
 		}
 		*key = db.NewTunnelKey()
 	}
-	php, err := tunnel.Build(tunnel.Options{Key: *key, Writable: !*ro, SiteConfig: *site, ClientTarget: *client, ExternalKey: *external, ExpireDays: *days, AllowIPs: strings.Split(*ips, ","), Target: tunnel.Target{Driver: *driver, Host: *host, Port: *port, User: *user, Database: *database, Path: *path}})
+	php, err := tunnel.Build(tunnel.Options{Key: *key, Writable: !*ro, SiteConfig: *site, ClientTarget: *client, ExternalKey: *external, ExpireDays: *days, NoExpiry: *never, AllowIPs: strings.Split(*ips, ","), Target: tunnel.Target{Driver: *driver, Host: *host, Port: *port, User: *user, Database: *database, Path: *path}})
 	if err != nil {
 		die(err)
 	}

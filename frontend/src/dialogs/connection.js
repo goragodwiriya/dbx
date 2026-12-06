@@ -149,7 +149,7 @@ export function connectionDialog(existing) {
       if (f.driver === 'mssql') form.append(hint('ผู้ใช้แบบ SQL Server authentication เช่น sa · ชื่อ instance ใส่ต่อท้ายเครื่องด้วย \\ (เช่น server\\SQLEXPRESS) แล้วเว้นพอร์ตว่าง'));
       form.append(...row('ผู้ใช้', text('user')));
       form.append(...row('รหัสผ่าน', secret('password')));
-      form.append(...row('ฐานข้อมูล', text('database', { placeholder: http ? 'ต้องระบุ — ไฟล์ tunnel ผูกกับฐานข้อมูลเดียว' : 'ไม่บังคับ — เว้นว่างเพื่อเห็นทุกฐานข้อมูล' })));
+      form.append(...row('ฐานข้อมูล', text('database', { placeholder: 'ไม่บังคับ — เว้นว่างเพื่อเห็นทุกฐานข้อมูล' })));
       if (!http) {
         const modes = [['', 'อัตโนมัติ'], ['verify-full', 'TLS ตรวจ CA และชื่อเครื่อง'], ['disable', 'ไม่ใช้ TLS']];
         if (f.driver === 'postgres') modes.push(['prefer', 'ใช้ TLS ถ้ามี'], ['require', 'บังคับ TLS']);
@@ -222,8 +222,8 @@ export function connectionDialog(existing) {
       if (r.tunnel) box.append(h('div', { style: { fontSize: '12px', marginTop: '4px' } }, `tunnel: PHP ${r.tunnel.php} · ${r.tunnel.server || ''} · ไดรเวอร์ ${(r.tunnel.drivers || []).join(', ')}${r.tunnel.readonly ? ' · อ่านอย่างเดียว' : ''}`));
       if (r.tunnel) {
         const t = r.tunnel;
-        const destination = t.targetMode === 'client' ? 'เลือกจากแอป' : (t.target?.path || t.target?.dbname || t.site?.dbname || '');
-        box.append(h('div', 'ปลายทาง ' + destination + ' · IP ที่โฮสต์เห็น ' + t.clientIP + ' · หมดอายุ ' + new Date(t.expires * 1000).toLocaleString('th-TH') + (t.replayReady ? ' · ระบบกันคำขอซ้ำพร้อม' : '')));
+        const destination = t.targetMode === 'client' ? 'เลือกจากแอป' : (t.target?.path || t.target?.dbname || t.site?.dbname || (t.targetMode === 'fixed' ? 'ทุกฐานข้อมูลของผู้ใช้ ' + (t.target?.user || '') : ''));
+        box.append(h('div', 'ปลายทาง ' + destination + ' · IP ที่โฮสต์เห็น ' + t.clientIP + ' · หมดอายุ ' + (t.expires === -1 ? 'ไม่มี' : new Date(t.expires * 1000).toLocaleString('th-TH')) + (t.replayReady ? ' · ระบบกันคำขอซ้ำพร้อม' : '')));
       }
       result.append(box);
     } catch (e) {
@@ -271,30 +271,28 @@ export function connectionDialog(existing) {
     let generated;
     const fname = 'dbx-' + Math.random().toString(16).slice(2, 10) + '.php';
     const ips = h('input.inp', { placeholder: 'เว้นว่าง = ทุก IP  หรือ เช่น 203.0.113.5, 198.51.100.0/24', spellcheck: false });
-    const exp = select([['1', '1 วัน'], ['7', '7 วัน'], ['30', '30 วัน'], ['90', '90 วัน']], '1');
+    const expHint = h('div.muted', { style: { fontSize: '12px' } });
+    const exp = select([['1', '1 วัน'], ['7', '7 วัน'], ['30', '30 วัน'], ['90', '90 วัน'], ['never', 'ไม่มีวันหมดอายุ']], '1', (v) => {
+      expHint.textContent = v === 'never' ? 'ไฟล์จะใช้ได้จนกว่าจะลบไฟล์หรือสร้างกุญแจใหม่ — ควรจำกัด IP และใช้ผู้ใช้ฐานข้อมูลที่มีสิทธิ์เท่าที่จำเป็น' : '';
+    });
     const ro = chk('อ่านอย่างเดียว', true);
     const site = chk('ใช้ค่าเชื่อมต่อฐานข้อมูลของเว็บ (Kotchasan / WordPress / Laravel)', opts.siteConfig);
     const external = chk('อ่านกุญแจจาก DBX_TUNNEL_KEY บนเซิร์ฟเวอร์', false);
-    // A fixed-target tunnel is pinned to one database, so the name is required here
-    // even though a direct connection may leave it empty.
-    const dbInput = h('input.inp', { value: f.database || '', placeholder: 'ชื่อฐานข้อมูลบนเซิร์ฟเวอร์ (ต้องระบุ)', spellcheck: false });
+    // Empty = every database the user can open; a name pins the file to that database.
+    const dbInput = h('input.inp', { value: f.database || '', placeholder: 'เว้นว่าง = ทุกฐานข้อมูลที่ผู้ใช้นี้มีสิทธิ์', spellcheck: false });
     const envKey = h('button.btn.line', { type: 'button', on: { click: async () => { await copyText(key); toast('คัดลอกค่าสำหรับ DBX_TUNNEL_KEY แล้ว'); } } }, 'คัดลอกกุญแจสำหรับตั้งบนเซิร์ฟเวอร์');
     const collect = () => {
       opts.externalKey = external.input.checked;
       opts.writable = !ro.input.checked;
       opts.siteConfig = site.input.checked;
       opts.allowIps = ips.value.split(/[\s,]+/).filter(Boolean);
-      opts.expireDays = Number(exp.value);
+      opts.noExpiry = exp.value === 'never';
+      opts.expireDays = opts.noExpiry ? 0 : Number(exp.value);
       target.dbname = dbInput.value.trim();
       return opts;
     };
     const ready = () => {
       collect();
-      if (target.driver !== 'sqlite' && !opts.siteConfig && !target.dbname) {
-        toast('ระบุชื่อฐานข้อมูลที่ tunnel นี้จะใช้ — ไฟล์หนึ่งไฟล์ผูกกับฐานข้อมูลเดียว (หรือติ๊ก “ใช้ค่าเชื่อมต่อฐานข้อมูลของเว็บ”)', 'err');
-        dbInput.focus();
-        return false;
-      }
       if (target.driver !== 'sqlite' && !opts.siteConfig && !target.user) {
         toast('ระบุผู้ใช้ฐานข้อมูลในหน้าการเชื่อมต่อก่อนสร้างไฟล์', 'err');
         return false;
@@ -302,14 +300,14 @@ export function connectionDialog(existing) {
       return true;
     };
     const steps = h('ol', { style: { margin: '0', paddingLeft: '20px', lineHeight: '1.8' } },
-      h('li', 'บันทึกไฟล์ ', h('span.mono', fname), ' สำหรับฐานข้อมูลที่ระบุในการเชื่อมต่อนี้'),
+      h('li', 'บันทึกไฟล์ ', h('span.mono', fname), ' สำหรับเซิร์ฟเวอร์และผู้ใช้ที่ระบุในการเชื่อมต่อนี้'),
       h('li', 'อัปโหลดไฟล์ไปไว้ในเว็บ เช่น ผ่าน SFTP หรือ HTTPS File Manager ของโฮสติ้ง'),
       h('li', 'ใส่ URL ของไฟล์นั้นในช่อง “URL ของไฟล์” แล้วกด “ทดสอบการเชื่อมต่อ”'));
     const wm = modal({
       title: 'สร้างไฟล์ tunnel.php', icon: 'globe', wide: true,
       body: h('div.col',
         h('div.box', steps),
-        h('div.form', ...(target.driver === 'sqlite' ? [] : [h('label', 'ฐานข้อมูล'), dbInput]), h('label', 'ตัวเลือก'), h('div.col', ro, site, external, envKey), h('label', 'จำกัด IP'), ips, h('label', 'หมดอายุ'), exp),
+        h('div.form', ...(target.driver === 'sqlite' ? [] : [h('label', 'ฐานข้อมูล'), dbInput]), h('label', 'ตัวเลือก'), h('div.col', ro, site, external, envKey), h('label', 'จำกัด IP'), ips, h('label', 'หมดอายุ'), h('div.col', exp, expHint)),
         h('div.muted', { style: { fontSize: '12px' } }, 'ไฟล์นี้ต้องใช้กุญแจทุกครั้ง ข้อมูลเข้ารหัสแบบ AES-256-GCM/XChaCha20 ใครไม่มีกุญแจจะเห็นเป็นหน้า 404 · ใช้งานเสร็จแล้วลบไฟล์ได้จากเมนูของการเชื่อมต่อ')),
       buttons: [
         { text: 'คัดลอกโค้ด', icon: 'copy', close: false, onClick: async () => { if (!ready()) return false; await copyText(await call('BuildTunnel', opts)); generated = { ...opts }; toast('คัดลอกโค้ด PHP แล้ว'); return false; } },

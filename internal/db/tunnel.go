@@ -58,6 +58,7 @@ type TunnelInfo struct {
 	Target        struct {
 		Database string `json:"dbname"`
 		Path     string `json:"path"`
+		User     string `json:"user"`
 	} `json:"target"`
 	ReplayReady bool   `json:"replayReady"`
 	Cipher      string `json:"cipher"`

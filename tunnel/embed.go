@@ -35,6 +35,7 @@ type Options struct {
 	Target       Target   `json:"target"`
 	AllowIPs     []string `json:"allowIps"`
 	ExpireDays   int      `json:"expireDays"`
+	NoExpiry     bool     `json:"noExpiry"` // the file works until it is deleted or the key changes
 }
 
 func phpString(s string) string {
@@ -75,8 +76,9 @@ func Build(o Options) (string, error) {
 			if t.Port == 0 {
 				t.Port = map[string]int{"mysql": 3306, "pgsql": 5432, "sqlsrv": 1433}[t.Driver]
 			}
-			if t.Port < 1 || t.Port > 65535 || t.Database == "" || t.User == "" || strings.ContainsAny(t.Database+t.Host, ";\x00\r\n") {
-				return "", fmt.Errorf("ระบุ host, port, ผู้ใช้ และฐานข้อมูลปลายทางให้ครบและถูกต้อง")
+			// An empty Database leaves the tunnel open to every database the user can reach.
+			if t.Port < 1 || t.Port > 65535 || t.User == "" || strings.ContainsAny(t.Database+t.Host, ";\x00\r\n") {
+				return "", fmt.Errorf("ระบุ host, port และผู้ใช้ฐานข้อมูลปลายทางให้ครบและถูกต้อง")
 			}
 			target = fmt.Sprintf("array('driver' => %s, 'host' => %s, 'port' => %d, 'user' => %s, 'dbname' => %s)", phpString(t.Driver), phpString(t.Host), t.Port, phpString(t.User), phpString(t.Database))
 		default:
@@ -94,6 +96,10 @@ func Build(o Options) (string, error) {
 		}
 		ips = append(ips, phpString(ip))
 	}
+	expires := time.Now().AddDate(0, 0, days).Unix()
+	if o.NoExpiry {
+		expires = -1
+	}
 	return strings.NewReplacer(
 		"/* DBX_KEY */ ''", phpString(o.Key),
 		"/* DBX_EXTERNAL */ false", strconv.FormatBool(o.ExternalKey),
@@ -102,7 +108,7 @@ func Build(o Options) (string, error) {
 		"/* DBX_CLIENT */ false", strconv.FormatBool(o.ClientTarget),
 		"/* DBX_TARGET */ array()", target,
 		"/* DBX_IPS */ array()", "array("+strings.Join(ips, ", ")+")",
-		"/* DBX_EXPIRES */ 0", strconv.FormatInt(time.Now().AddDate(0, 0, days).Unix(), 10),
+		"/* DBX_EXPIRES */ 0", strconv.FormatInt(expires, 10),
 	).Replace(template), nil
 }
 

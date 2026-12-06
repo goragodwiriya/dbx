@@ -17,7 +17,7 @@ $DBX_CONFIG = array(
     'client_target' => /* DBX_CLIENT */ false,
     'target'        => /* DBX_TARGET */ array(),
     'allow_ips'     => /* DBX_IPS */ array(),
-    'expires'       => /* DBX_EXPIRES */ 0, // unconfigured template is disabled
+    'expires'       => /* DBX_EXPIRES */ 0, // unix time; 0 = unconfigured template (disabled), -1 = never expires
 );
 
 // ---------------------------------------------------------------------------
@@ -69,7 +69,7 @@ function dbx_main($cfg)
     if ($key === false || strlen($key) !== 32) {
         dbx_not_found();
     }
-    if (time() >= (int) $cfg['expires']) {
+    if ((int) $cfg['expires'] !== -1 && time() >= (int) $cfg['expires']) {
         dbx_not_found();
     }
     $ip = isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '';
@@ -377,12 +377,21 @@ function dbx_conn_details($cfg, $req)
     } else {
         $c = $cfg['target'];
         if (empty($c['driver']) || !is_array($sent)) { throw new DbxError('TARGET', 'missing pinned target'); }
+        // A target without dbname pins the server and the user, not the database:
+        // every database this user can open is reachable, as on a direct connection.
+        $anyDb = $c['driver'] !== 'sqlite' && (string) ($c['dbname'] ?? '') === '';
         foreach ($c as $field => $value) {
+            if ($anyDb && $field === 'dbname') { continue; }
             if ((string) ($sent[$field] ?? '') !== (string) $value) {
                 throw new DbxError('TARGET', 'connection differs from the tunnel target');
             }
         }
         $c['pass'] = $sent['pass'] ?? '';
+        if ($anyDb) {
+            $c['dbname'] = is_string($sent['dbname'] ?? null) ? $sent['dbname'] : '';
+            if (!is_string($req['db'] ?? '')) { throw new DbxError('TARGET', 'invalid database name'); }
+            return $c;
+        }
     }
     $database = $c['driver'] === 'sqlite' ? 'main' : ($c['dbname'] ?? '');
     $requested = $req['db'] ?? '';

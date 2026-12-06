@@ -32,3 +32,22 @@ func TestGeneratedKeyHandling(t *testing.T) {
 		t.Fatalf("generated mode: %v, %v", info, err)
 	}
 }
+
+func TestBuildServerWideAndNoExpiry(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	// No database: the tunnel pins server and user only.
+	src, err := Build(Options{Key: key, Target: Target{Driver: "mysql", User: "app"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(src, "'dbname' => ''") {
+		t.Error("server-wide target should carry an empty dbname")
+	}
+	if _, err := Build(Options{Key: key, Target: Target{Driver: "mysql"}}); err == nil {
+		t.Error("a target without a user was accepted")
+	}
+	src, err = Build(Options{Key: key, NoExpiry: true, Target: Target{Driver: "pgsql", User: "app"}})
+	if err != nil || !strings.Contains(src, "'expires'       => -1,") {
+		t.Fatalf("no-expiry tunnel: %v", err)
+	}
+}

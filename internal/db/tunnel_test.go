@@ -229,3 +229,98 @@ func TestTunnelRemoveDoesNotRetry(t *testing.T) {
 		t.Fatalf("remove: %v, requests: %d", err, requests.Load())
 	}
 }
+
+func TestTunnelNoExpiry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(t.TempDir(), "store.sqlite")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	key := NewTunnelKey()
+	php, err := tunnel.Build(tunnel.Options{Key: key, NoExpiry: true, Target: tunnel.Target{Driver: "sqlite", Path: path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "t.php"), []byte(php), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := newTunnel(ConnConfig{Driver: SQLite, Via: ViaHTTP, Path: path, HTTP: HTTPConfig{URL: phpServer(t, dir) + "/t.php"}}, Secrets{TunnelKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Close()
+	info, err := tx.Ping(context.Background(), true)
+	if err != nil || info.ConnectError != "" || info.Expires != -1 {
+		t.Fatalf("no-expiry tunnel: %+v, %v", info, err)
+	}
+}
+
+// A fixed tunnel without a database reaches every database the pinned user can
+// open, but still refuses another server or user. Needs DBX_MYSQL; the account
+// is dbx/dbx unless DBX_MYSQL_USER and DBX_MYSQL_PW say otherwise.
+func TestTunnelServerWideMySQL(t *testing.T) {
+	addr := os.Getenv("DBX_MYSQL")
+	if addr == "" {
+		t.Skip("set DBX_MYSQL=host:port to run")
+	}
+	host, p, _ := net.SplitHostPort(addr)
+	port := 0
+	for _, c := range p {
+		port = port*10 + int(c-'0')
+	}
+	user, pass := os.Getenv("DBX_MYSQL_USER"), os.Getenv("DBX_MYSQL_PW")
+	if user == "" {
+		user, pass = "dbx", "dbx"
+	}
+	key := NewTunnelKey()
+	php, err := tunnel.Build(tunnel.Options{Key: key, Target: tunnel.Target{Driver: "mysql", Host: host, Port: port, User: user}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "t.php"), []byte(php), 0600); err != nil {
+		t.Fatal(err)
+	}
+	base := phpServer(t, dir)
+	cfg := ConnConfig{Driver: MySQL, Via: ViaHTTP, Host: host, Port: port, User: user, HTTP: HTTPConfig{URL: base + "/t.php"}}
+	tx, err := newTunnel(cfg, Secrets{Password: pass, TunnelKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Close()
+	ctx := context.Background()
+	info, err := tx.Ping(ctx, true)
+	if err != nil || info.ConnectError != "" || info.TargetMode != "fixed" || info.Target.Database != "" || info.Target.User != user {
+		t.Fatalf("server-wide tunnel: %+v, %v", info, err)
+	}
+	r, err := Query(ctx, tx, "", "SHOW DATABASES")
+	if err != nil || len(r.Rows) == 0 {
+		t.Fatalf("list databases: %v, %v", r, err)
+	}
+	r, err = Query(ctx, tx, "information_schema", "SELECT DATABASE()")
+	if err != nil || Str(r.Rows[0][0]) != "information_schema" {
+		t.Fatalf("switch database: %v, %v", r, err)
+	}
+	// A default database in the connection is allowed and used.
+	cfg.Database = "information_schema"
+	withDefault, err := newTunnel(cfg, Secrets{Password: pass, TunnelKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer withDefault.Close()
+	r, err = Query(ctx, withDefault, "", "SELECT DATABASE()")
+	if err != nil || Str(r.Rows[0][0]) != "information_schema" {
+		t.Fatalf("default database: %v, %v", r, err)
+	}
+	// Another user is still refused.
+	cfg.Database, cfg.User = "", user+"_other"
+	other, err := newTunnel(cfg, Secrets{Password: pass, TunnelKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	info, err = other.Ping(ctx, true)
+	if err != nil || !strings.Contains(info.ConnectError, "target") {
+		t.Fatalf("other user: %+v, %v", info, err)
+	}
+}
