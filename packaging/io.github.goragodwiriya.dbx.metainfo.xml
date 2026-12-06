@@ -14,6 +14,15 @@
     <p xml:lang="th">DBX เป็นโปรแกรมจัดการฐานข้อมูล ต่อได้ทั้งแบบตรง ผ่าน SSH หรือผ่านไฟล์ PHP ไฟล์เดียวที่เข้ารหัสบนโฮสติ้งที่มีแต่ PHP</p>
     <p>It browses and edits tables, runs and formats SQL, imports and exports data, transfers between connections, draws ER diagrams and manages users and privileges.</p>
   </description>
+  <url type="homepage">https://goragodwiriya.github.io/dbx/</url>
+  <url type="bugtracker">https://github.com/goragodwiriya/dbx/issues</url>
+  <url type="vcs-browser">https://github.com/goragodwiriya/dbx</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Browsing and editing a table</caption>
+      <image>https://goragodwiriya.github.io/dbx/img/og.png</image>
+    </screenshot>
+  </screenshots>
   <launchable type="desktop-id">dbx.desktop</launchable>
   <categories>
     <category>Development</category>

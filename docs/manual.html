@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>คู่มือการใช้งาน DBX</title>
+<meta name="description" content="คู่มือ DBX: ติดตั้ง สร้างการเชื่อมต่อ ดูและแก้ข้อมูล หน้าคิวรี ออกแบบตาราง ส่งออก/นำเข้า โอนข้อมูล เครื่องมือบำรุงรักษา ผู้ใช้และสิทธิ์ ER diagram และ PHP tunnel">
+<meta name="theme-color" content="#2563eb">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<meta property="og:title" content="คู่มือการใช้งาน DBX">
+<meta property="og:image" content="https://goragodwiriya.github.io/dbx/img/og.png">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="logo" href="./"><img src="img/icon.svg" alt="">DBX</a>
+    <button class="menu-btn" type="button" aria-expanded="false" aria-label="เมนู">☰</button>
+    <nav>
+      <a href="./#features">ความสามารถ</a>
+      <a href="./#screens">ภาพหน้าจอ</a>
+      <a href="./#download">ดาวน์โหลด</a>
+      <a href="manual.html" class="active">คู่มือ</a>
+      <a href="https://github.com/goragodwiriya/dbx">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap doc">
+<aside class="toc" aria-label="สารบัญ">
+  <b>เริ่มต้น</b>
+  <a href="#install">ติดตั้ง</a>
+  <a href="#first">การเชื่อมต่อแรก</a>
+  <a href="#ui">หน้าจอหลัก</a>
+  <b>ทำงานกับข้อมูล</b>
+  <a href="#data">ดูและแก้ข้อมูล</a>
+  <a href="#query">หน้าคิวรี</a>
+  <a href="#sqlfile">ตัวแก้ไฟล์ SQL</a>
+  <a href="#design">ออกแบบตาราง</a>
+  <a href="#export">ส่งออก · สำรอง · นำเข้า</a>
+  <a href="#transfer">โอนข้อมูล</a>
+  <a href="#erd">ER diagram</a>
+  <b>ดูแลระบบ</b>
+  <a href="#tools">เครื่องมือบำรุงรักษา</a>
+  <a href="#users">ผู้ใช้และสิทธิ์</a>
+  <a href="#server">จัดการเซิร์ฟเวอร์</a>
+  <a href="#rename">เปลี่ยนชื่อ</a>
+  <b>เชื่อมต่อผ่านเว็บ</b>
+  <a href="#tunnel">PHP tunnel</a>
+  <a href="#tunnel-security">ความปลอดภัยของ tunnel</a>
+  <a href="#tunnel-server">ตั้งค่าเว็บเซิร์ฟเวอร์</a>
+  <b>อ้างอิง</b>
+  <a href="#safety">กันพลาด</a>
+  <a href="#storage">ที่เก็บข้อมูล</a>
+  <a href="#cli">บรรทัดคำสั่ง</a>
+  <a href="#shortcuts">ปุ่มลัด</a>
+  <a href="#troubleshoot">แก้ปัญหา</a>
+</aside>
+
+<article class="content">
+<h1>คู่มือการใช้งาน DBX</h1>
+<p class="muted">สำหรับ DBX รุ่น 0.1.0 · ภาพหน้าจอใช้ฐานข้อมูลร้านค้าตัวอย่างที่แต่งขึ้น คลิกที่ภาพเพื่อดูขนาดเต็ม</p>
+
+<!-- ================================================================ -->
+<h2 id="install">ติดตั้ง<a class="anchor" href="#install">#</a></h2>
+
+<h3 id="install-deb">Ubuntu / Linux Mint / Debian</h3>
+<ol class="steps">
+  <li>ดาวน์โหลด <code>dbx_0.1.0_amd64.deb</code> จาก<a href="https://github.com/goragodwiriya/dbx/releases/latest">หน้ารุ่นล่าสุด</a></li>
+  <li>ดับเบิลคลิกไฟล์เพื่อติดตั้งด้วยโปรแกรมติดตั้งของระบบ หรือใช้คำสั่ง
+    <div class="code"><pre><span class="c"># (ไม่บังคับ) ตรวจว่าไฟล์ที่ดาวน์โหลดไม่เสีย</span>
+<span class="p">$ </span>sha256sum -c dbx_0.1.0_amd64.deb.sha256
+<span class="c"># ติดตั้ง — apt จะติดตั้ง GTK และ WebKitGTK ที่ต้องใช้ให้เอง</span>
+<span class="p">$ </span>sudo apt install ./dbx_0.1.0_amd64.deb</pre></div>
+  </li>
+  <li>เปิด <b>DBX</b> จากเมนูโปรแกรม หมวด <b>Development</b> คลิกขวาที่ไอคอนบน panel หรือ dock แล้วเลือก Pin / Keep in Dock เพื่อปักไว้</li>
+</ol>
+<p>ใช้ได้กับ Ubuntu 24.04 ขึ้นไป, Linux Mint 22 ขึ้นไป และ Debian 13 ขึ้นไป (64 บิต) หลังติดตั้งแล้วคลิกขวาที่ไฟล์ <code>.sql</code> แล้วเลือก <b>เปิดด้วย DBX</b> ได้</p>
+<p><b>ถอนการติดตั้ง:</b> <code>sudo apt remove dbx</code> การเชื่อมต่อที่บันทึกไว้และรหัสผ่านใน keyring ยังอยู่ ถ้าติดตั้งใหม่จะใช้ต่อได้ทันที</p>
+
+<h3 id="install-source">build จากซอร์ส</h3>
+<p>สำหรับดิสโทรอื่นหรือผู้ที่ต้องการแก้โค้ด ต้องมี Go 1.26 ขึ้นไป, Node 18 ขึ้นไป และไลบรารีของหน้าต่าง</p>
+<div class="code"><pre><span class="p">$ </span>sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev
+<span class="p">$ </span>git clone https://github.com/goragodwiriya/dbx.git && cd dbx
+<span class="p">$ </span>make            <span class="c"># build หน้าจอ แล้ว build โปรแกรมไว้ที่ build/dbx</span>
+<span class="p">$ </span>make install    <span class="c"># ติดตั้งไว้ที่ ~/.local พร้อมไอคอนในเมนู</span>
+<span class="p">$ </span>make sql-default  <span class="c"># (ไม่บังคับ) ดับเบิลคลิกไฟล์ .sql แล้วเปิดด้วย DBX</span></pre></div>
+<p>ดิสโทรที่มีแค่ webkit2gtk-4.0 ให้ใช้ <code>make TAGS=desktop,production</code> ถ้าเคยติดตั้งแบบนี้แล้วจะเปลี่ยนไปใช้ .deb ให้รัน <code>make uninstall</code> ก่อน</p>
+
+<!-- ================================================================ -->
+<h2 id="first">การเชื่อมต่อแรก<a class="anchor" href="#first">#</a></h2>
+<p>กดปุ่ม <b>+ การเชื่อมต่อ</b> บนแถบด้านบน หรือปุ่ม <b>+</b> ข้างช่องค้นหาทางซ้าย แล้วเลือกชนิดฐานข้อมูลและวิธีเชื่อมต่อ</p>
+<div class="tbl"><table>
+  <tr><th style="width:190px">วิธีเชื่อมต่อ</th><th>ใช้เมื่อ</th></tr>
+  <tr><td><b>ต่อตรง</b></td><td>เครื่องนี้ต่อพอร์ตฐานข้อมูลได้โดยตรง เช่น เครื่องตัวเอง ในวง LAN หรือ Docker · SQLite เลือกหรือสร้างไฟล์ในเครื่องได้เลย</td></tr>
+  <tr><td><b>ผ่าน SSH</b></td><td>ฐานข้อมูลอยู่หลังเซิร์ฟเวอร์ที่ SSH เข้าได้ DBX ต่อ SSH ก่อนแล้วค่อยต่อฐานข้อมูลจากเครื่องนั้น จึงไม่ต้องเปิดพอร์ตฐานข้อมูลออกภายนอก</td></tr>
+  <tr><td><b>ผ่านเว็บ (PHP)</b></td><td>โฮสติ้งที่เข้าได้แค่ทางเว็บ ใช้ไฟล์ tunnel.php ไฟล์เดียว ดูหัวข้อ <a href="#tunnel">PHP tunnel</a></td></tr>
+</table></div>
+
+<h3>ข้อมูลที่ต้องกรอก</h3>
+<ul>
+  <li><b>เครื่อง (host) และพอร์ต</b> ถ้าใช้ SSH หรือ PHP tunnel ให้ใส่ชื่อเครื่องตามที่เซิร์ฟเวอร์ปลายทางมองเห็น ซึ่งมักเป็น <code>localhost</code> หรือ <code>127.0.0.1</code></li>
+  <li><b>ผู้ใช้และรหัสผ่าน</b> รหัสผ่านถูกเก็บใน keyring ของเครื่อง ตอนแก้ไขการเชื่อมต่อ ถ้าเว้นช่องรหัสผ่านว่างไว้จะใช้ค่าเดิม</li>
+  <li><b>ฐานข้อมูล</b> ไม่บังคับ ถ้าเว้นว่างจะเห็นทุกฐานข้อมูลที่ผู้ใช้นี้มีสิทธิ์</li>
+  <li><b>SQL Server</b> ใช้ SQL Server authentication เช่น <code>sa</code> ถ้าใช้ชื่อ instance ให้ใส่ต่อท้ายเครื่องเป็น <code>server\SQLEXPRESS</code> แล้วเว้นพอร์ตว่าง</li>
+  <li><b>SSH</b> ยืนยันตัวตนด้วยรหัสผ่าน ไฟล์คีย์ (+ passphrase) หรือ ssh-agent</li>
+</ul>
+
+<h3>ตั้งค่าทั่วไป</h3>
+<ul>
+  <li><b>ชื่อที่แสดง</b>, <b>สี</b> และ <b>กลุ่ม</b> ใช้จัดรายการทางซ้าย เช่น แยกตามลูกค้า</li>
+  <li><b>ใช้กับ</b>: พัฒนา / ทดสอบ / <b>ใช้งานจริง</b> การเชื่อมต่อแบบใช้งานจริงจะติดป้าย PROD สีแดง แสดง SQL ให้ยืนยันก่อนแก้ข้อมูลหรือโครงสร้างทุกครั้ง และใช้ TLS ที่ตรวจใบรับรองเมื่อต่อตรง</li>
+  <li><b>ประวัติ SQL</b>: อัตโนมัติ (ปิดเมื่อเป็นงานจริง) / ปิด / บันทึก</li>
+  <li><b>อ่านอย่างเดียว</b> กันการแก้ไขโดยไม่ตั้งใจ คำสั่งเขียนทุกชนิดจะถูกปฏิเสธ</li>
+</ul>
+<p>กด <b>ทดสอบการเชื่อมต่อ</b> เพื่อตรวจก่อนบันทึก ถ้าต่อไม่ได้ DBX จะอธิบายสาเหตุที่พบบ่อยเป็นภาษาไทย (ดู<a href="#troubleshoot">แก้ปัญหา</a>) แล้วกด <b>บันทึกและเชื่อมต่อ</b></p>
+
+<!-- ================================================================ -->
+<h2 id="ui">หน้าจอหลัก<a class="anchor" href="#ui">#</a></h2>
+<figure>
+  <div class="window"><img class="zoom" src="img/welcome.webp" width="1440" height="900" loading="lazy" alt="หน้าแรกของ DBX: รายการการเชื่อมต่อทางซ้าย การ์ดการเชื่อมต่อ ไฟล์ SQL ล่าสุด และทางลัด"></div>
+  <figcaption>หน้าแรกแสดงการเชื่อมต่อ ไฟล์ SQL ล่าสุด และทางลัดที่ใช้บ่อย</figcaption>
+</figure>
+<ul>
+  <li><b>แถบด้านบน</b>: การเชื่อมต่อ, คิวรีใหม่, เปิดไฟล์, นำเข้า, ส่งออก, สำรอง, โอนข้อมูล, ER diagram, เซิร์ฟเวอร์, เครื่องมือ ปุ่มเหล่านี้ทำงานกับรายการที่เลือกอยู่ทางซ้าย ส่วนปุ่ม <b>งาน</b> แสดงงานเบื้องหลังที่กำลังทำ</li>
+  <li><b>รายการทางซ้าย</b>: การเชื่อมต่อ › ฐานข้อมูล › schema › ตาราง / วิว / procedure / function / trigger ดับเบิลคลิกหรือกด Enter เพื่อเปิด คลิกขวาได้ทุกระดับ และเลื่อนดูได้เร็วแม้มีหลายพันตาราง</li>
+  <li><b>ช่องค้นหา</b> (<kbd>Ctrl</kbd>+<kbd>F</kbd>) มี 2 โหมด:
+    <ul>
+      <li><b>ตาราง</b> ค้นชื่อตาราง วิว และโพรซีเยอร์ในฐานข้อมูลที่เปิดอยู่ ถ้ายังมีฐานที่ไม่ได้เปิด กด “ค้นในอีก N ฐานข้อมูล” เพื่อค้นต่อ</li>
+      <li><b>ฐานข้อมูล</b> ค้นชื่อฐานข้อมูล แล้วเปิดดูตารางข้างในได้ตามปกติ</li>
+    </ul>
+  </li>
+  <li><b>แท็บ</b>: ข้อมูล คิวรี ออกแบบ และ ER เปิดเป็นแท็บ ปุ่ม <b>ปิดทั้งหมด</b> อยู่ท้ายแถบ ถ้ามีงานที่ยังไม่บันทึกจะถามก่อนปิด</li>
+  <li><b>แถบสถานะ</b> ด้านล่างบอกการเชื่อมต่อ ชนิดฐานข้อมูล วิธีต่อ และฐานข้อมูลที่ใช้อยู่</li>
+</ul>
+
+<!-- ================================================================ -->
+<h2 id="data">ดูและแก้ข้อมูล<a class="anchor" href="#data">#</a></h2>
+<figure>
+  <div class="window"><img class="zoom" src="img/data.webp" width="1440" height="900" loading="lazy" alt="แท็บข้อมูลของตาราง products พร้อมแถบเครื่องมือและช่อง WHERE"></div>
+  <figcaption>ดับเบิลคลิกตารางในรายการทางซ้ายเพื่อเปิดข้อมูล</figcaption>
+</figure>
+<ul>
+  <li>ตารางดึงข้อมูลทีละหน้า (ตั้งจำนวนแถวต่อหน้าได้ที่มุมล่าง) และเลื่อนลื่นแม้มีคอลัมน์เยอะ คลิกหัวคอลัมน์เพื่อเรียง</li>
+  <li><b>กรอง</b>: พิมพ์เงื่อนไขในช่อง <b>WHERE</b> เช่น <code>price &gt; 300 AND name LIKE '%ชา%'</code> แล้วกด Enter</li>
+  <li><b>แก้ค่า</b>: เลือกช่องแล้วกด Enter หรือพิมพ์ทับได้เลย ข้อความยาวกด <kbd>Shift</kbd>+<kbd>Enter</kbd> เพื่อแก้ในหน้าต่างใหญ่ ตั้งเป็น NULL ด้วย <kbd>Ctrl</kbd>+<kbd>0</kbd></li>
+  <li><b>เพิ่ม/ลบแถว</b>: ปุ่มบนแถบ หรือคลิกขวาที่แถว (ทำสำเนาแถว คืนค่าเดิมของแถวได้)</li>
+  <li><b>วางจาก Excel / Google Sheets</b>: คัดลอกเป็นช่วงแล้ว <kbd>Ctrl</kbd>+<kbd>V</kbd> ลงในตาราง</li>
+  <li><b>ย้อนการแก้</b>: <kbd>Ctrl</kbd>+<kbd>Z</kbd> หรือปุ่ม <b>ยกเลิก</b> เพื่อทิ้งการแก้ทั้งหมด</li>
+  <li><b>บันทึก</b> (<kbd>Ctrl</kbd>+<kbd>S</kbd>): ทุกการแก้ถูกบันทึกใน transaction เดียว ถ้าแถวไหนพัง จะชี้แถวนั้นให้และไม่มีอะไรถูกบันทึกครึ่ง ๆ กลาง ๆ</li>
+  <li>ตารางที่ไม่มี primary key จะใช้ <code>rowid</code> (SQLite), <code>ctid</code> (PostgreSQL) หรือทุกคอลัมน์ในการระบุแถว และบอกเหตุผลไว้บนแถบ</li>
+  <li>ปุ่ม <b>SQL</b> มุมล่างขวาแสดงคำสั่งที่ใช้ดึงข้อมูล ปุ่ม <b>นับจำนวนจริง</b> นับแถวทั้งหมดตามเงื่อนไข</li>
+</ul>
+<div class="tip"><p>เปิด “ให้ดูคำสั่ง SQL ก่อนบันทึกการแก้ไขในตารางทุกครั้ง” ได้จากปุ่ม ⓘ มุมขวาบน การเชื่อมต่อแบบใช้งานจริงจะแสดง SQL ให้ยืนยันเสมอ</p></div>
+
+<!-- ================================================================ -->
+<h2 id="query">หน้าคิวรี<a class="anchor" href="#query">#</a></h2>
+<figure>
+  <div class="window"><img class="zoom" src="img/query.webp" width="1440" height="900" loading="lazy" alt="หน้าคิวรีพร้อมคำสั่ง SELECT และผลลัพธ์"></div>
+  <figcaption>หน้าคิวรีผูกกับการเชื่อมต่อและฐานข้อมูลที่เลือกในแถบเครื่องมือ</figcaption>
+</figure>
+<p>กด <b>คิวรีใหม่</b> หรือ <kbd>Ctrl</kbd>+<kbd>T</kbd> จะได้หน้าคิวรีของการเชื่อมต่อหรือฐานข้อมูลที่เลือกอยู่</p>
+<ul>
+  <li><b>เติมคำอัตโนมัติ</b> ชื่อตาราง คอลัมน์ และคำสั่ง SQL ตามฐานข้อมูลที่ใช้</li>
+  <li><b>รัน</b> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>) รันคำสั่งที่เคอร์เซอร์อยู่ หรือเฉพาะส่วนที่เลือก · <b>รันทั้งหมด</b> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> หรือ <kbd>F5</kbd>)</li>
+  <li>หลายคำสั่งได้ผลแยกเป็นหลายแท็บ แท็บ <b>ข้อความ</b> บอกจำนวนแถวที่ได้รับผลและเวลา</li>
+  <li>SELECT ที่ไม่มี LIMIT จะดึงมาแสดงตามจำนวนที่ตั้งไว้ (ค่าเริ่มต้น 1,000 แถว) กด <b>โหลดเพิ่ม</b> เพื่อดูต่อ</li>
+  <li><b>หยุด</b> คำสั่งที่ค้างได้ บรรทัดที่ผิดจะถูกระบายสีให้เห็น</li>
+  <li><b>จัดรูปแบบ</b> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>) ตามภาษา SQL ของฐานข้อมูล · <kbd>Ctrl</kbd>+<kbd>/</kbd> ใส่/เอาคอมเมนต์</li>
+  <li><b>ประวัติ</b> คำสั่งที่เคยรัน ค้นหาได้ และล้างรายการเดิมได้</li>
+  <li>ส่งออกผลลัพธ์หรือคัดลอก SQL ได้จากแถบล่างของผลลัพธ์</li>
+</ul>
+<h3>SQL Server</h3>
+<ul>
+  <li>รู้จักตัวคั่น <code>GO</code> และส่ง batch ที่มีตัวแปร <code>@x</code>, <code>IF</code>/<code>BEGIN…END</code> หรือคำสั่งสร้าง procedure/function/trigger/view ไปทั้งก้อน</li>
+  <li>“โหลดเพิ่ม” ใช้ได้กับคิวรีที่มี <code>ORDER BY</code> เพราะ SQL Server แบ่งหน้าได้เฉพาะผลที่เรียงลำดับ</li>
+</ul>
+
+<!-- ================================================================ -->
+<h2 id="sqlfile">ตัวแก้ไฟล์ SQL<a class="anchor" href="#sqlfile">#</a></h2>
+<p>DBX ใช้เป็นตัวแก้ไฟล์ <code>.sql</code> ได้ โดยใช้ตัวแก้เดียวกับหน้าคิวรี</p>
+<ul>
+  <li>เปิดได้จาก: คลิกขวาที่ไฟล์ในตัวจัดการไฟล์ › <b>เปิดด้วย DBX</b>, คำสั่ง <code>dbx ไฟล์.sql</code>, ลากไฟล์มาวางบนหน้าต่าง, ปุ่ม <b>เปิดไฟล์</b> (<kbd>Ctrl</kbd>+<kbd>O</kbd>) หรือ <b>ไฟล์ SQL ล่าสุด</b> ในหน้าแรก</li>
+  <li>ถ้า DBX เปิดอยู่แล้ว ไฟล์จะเปิดเป็นแท็บใหม่ในหน้าต่างเดิม และผูกกับการเชื่อมต่อที่ใช้อยู่ จึงเติมชื่อตารางได้ทันที เปลี่ยนการเชื่อมต่อได้จากแถบเครื่องมือของแท็บ</li>
+  <li><kbd>Ctrl</kbd>+<kbd>S</kbd> บันทึกกลับไฟล์เดิม · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> บันทึกเป็นไฟล์ใหม่ · <kbd>Ctrl</kbd>+<kbd>F</kbd> ค้นหาและแทนที่</li>
+  <li>ปิดโปรแกรมขณะมีไฟล์ที่ยังไม่บันทึก จะถามทีละแท็บก่อน</li>
+</ul>
+
+<!-- ================================================================ -->
+<h2 id="design">ออกแบบตาราง<a class="anchor" href="#design">#</a></h2>
+<figure>
+  <div class="window"><img class="zoom" src="img/design.webp" width="1440" height="900" loading="lazy" alt="ตัวออกแบบตาราง orders"></div>
+  <figcaption>คลิกขวาที่ตาราง › ออกแบบตาราง หรือคลิกขวาที่ฐานข้อมูล › สร้างตารางใหม่</figcaption>
+</figure>
+<ul>
+  <li>แท็บ <b>คอลัมน์</b>: ชื่อ ชนิดข้อมูล NULL ได้ คีย์หลัก เพิ่มอัตโนมัติ ค่าเริ่มต้น และจัดลำดับคอลัมน์</li>
+  <li>แท็บ <b>ดัชนี</b> และ <b>Foreign key</b> เพิ่ม แก้ ลบได้ แท็บ <b>DDL</b> แสดงคำสั่งสร้างตาราง</li>
+  <li>กด <b>ดู SQL</b> เพื่อตรวจคำสั่งที่จะรันก่อน <b>บันทึก</b> ทุกครั้ง</li>
+  <li>SQLite: การเปลี่ยนชนิดหรือลบคอลัมน์ที่ <code>ALTER</code> ทำไม่ได้ DBX จะสร้างตารางใหม่แล้วย้ายข้อมูลให้ ข้อมูลเดิมไม่หาย</li>
+  <li>SQL Server: เพิ่มหรือเอา IDENTITY ออกจากคอลัมน์เดิม และย้ายลำดับคอลัมน์ไม่ได้ (ข้อจำกัดของ SQL Server)</li>
+</ul>
+
+<!-- ================================================================ -->
+<h2 id="export">ส่งออก · สำรอง · นำเข้า<a class="anchor" href="#export">#</a></h2>
+<figure>
+  <div class="window"><img class="zoom" src="img/export.webp" width="1440" height="900" loading="lazy" alt="หน้าต่างส่งออกข้อมูล เลือกรูปแบบ CSV TSV JSON SQL INSERT HTML"></div>
+  <figcaption>งานส่งออก สำรอง และนำเข้าทำงานเบื้องหลัง ดูความคืบหน้าหรือยกเลิกได้จากปุ่ม “งาน”</figcaption>
+</figure>
+<ul>
+  <li><b>ส่งออก</b> (คลิกขวาที่ตาราง › ส่งออกข้อมูล…): CSV, TSV, JSON, SQL INSERT, HTML กรองด้วย WHERE ได้ CSV เลือกใส่ BOM เพื่อให้ Excel แสดงภาษาไทยถูกต้อง</li>
+  <li><b>สำรอง</b> (ปุ่ม สำรอง หรือคลิกขวาที่ฐานข้อมูล › สำรองฐานข้อมูล (dump)…): ได้ไฟล์ <code>.sql</code> หรือ <code>.sql.gz</code> รวมวิวและ procedure สำรองเฉพาะตารางเดียวก็ได้</li>
+  <li><b>นำเข้า</b> (ปุ่ม นำเข้า หรือคลิกขวา › นำเข้าไฟล์ SQL / CSV…): รันไฟล์ <code>.sql</code> / <code>.sql.gz</code> หรือนำเข้า CSV โดยดูตัวอย่างและจับคู่คอลัมน์ก่อน</li>
+</ul>
+
+<!-- ================================================================ -->
+<h2 id="transfer">โอนข้อมูล<a class="anchor" href="#transfer">#</a></h2>
+<figure>
+  <div class="window"><img class="zoom" src="img/transfer.webp" width="1440" height="900" loading="lazy" alt="หน้าต่างโอนข้อมูลไปยังการเชื่อมต่ออื่น"></div>
+  <figcaption>ปุ่ม “โอนข้อมูล” หรือคลิกขวาที่ฐานข้อมูล/ตาราง › โอน/สำเนาไปยังที่อื่น…</figcaption>
+</figure>
+<ul>
+  <li>เลือกต้นทางและปลายทาง (การเชื่อมต่อ + ฐานข้อมูล) ปลายทางเลือกฐานที่มีอยู่หรือให้สร้างใหม่ก็ได้ (MySQL/MariaDB สร้างเป็น utf8mb4)</li>
+  <li>เลือกตาราง แล้วเลือกว่าจะโอน <b>โครงสร้าง</b> (ตาราง ดัชนี foreign key) และ/หรือ <b>ข้อมูลทุกแถว</b></li>
+  <li>ถ้ามีตารางชื่อเดียวกัน: ลบแล้วสร้างใหม่ / ล้างข้อมูลแล้วเติม / เติมต่อท้าย / ข้าม</li>
+  <li>กด <b>ตรวจสอบก่อนโอน…</b> จะเห็นรายการที่จะสร้าง ลบ หรือล้าง พร้อม SQL ของโครงสร้าง ถ้าปลายทางเป็นงานจริงและต้องลบของเดิม ต้องพิมพ์ชื่อฐานข้อมูลยืนยัน</li>
+  <li>คัดลอกตามลำดับ foreign key ค่า auto increment / sequence ต่อจากแถวสุดท้าย และข้อมูลไบนารีขนาดใหญ่มาครบ</li>
+</ul>
+<h3>โอนข้ามชนิดฐานข้อมูล</h3>
+<p>เช่น MySQL → PostgreSQL → SQLite DBX แปลงชนิดคอลัมน์ให้ใกล้เคียงที่สุด แต่มีข้อจำกัด:</p>
+<ul>
+  <li>โอนได้เฉพาะตาราง วิว โพรซีเยอร์ และทริกเกอร์จะถูกข้าม (ชนิดเดียวกันโอนได้ทั้งหมด)</li>
+  <li>ค่าเริ่มต้นที่เป็นนิพจน์เฉพาะของฐานข้อมูล, CHECK และดัชนีพิเศษ (FULLTEXT, GIN ฯลฯ) จะไม่ถูกสร้าง หน้าตรวจสอบจะบอกรายการเหล่านี้ไว้</li>
+  <li>ผ่าน PHP tunnel ได้ทั้งต้นทางและปลายทาง แต่ช้ากว่าการต่อตรง ปลายทางต้องเป็น tunnel ที่ไม่ใช่อ่านอย่างเดียว</li>
+</ul>
+
+<!-- ================================================================ -->
+<h2 id="erd">ER diagram<a class="anchor" href="#erd">#</a></h2>
+<figure>
+  <div class="window"><img class="zoom" src="img/erd.webp" width="1440" height="900" loading="lazy" alt="ER diagram ของฐานข้อมูลร้านค้า"></div>
+  <figcaption>คลิกขวาที่ฐานข้อมูลหรือ schema › ER diagram หรือปุ่มบนแถบด้านบน</figcaption>
+</figure>
+<ul>
+  <li>จัดวางอัตโนมัติ: ตารางแม่อยู่ซ้าย ตารางลูกอยู่ขวา กด <b>จัดเรียงใหม่</b> เพื่อเริ่มใหม่</li>
+  <li>ลากย้ายตารางได้และจำตำแหน่งไว้ เลื่อนและซูมด้วยเมาส์ หรือกด <b>พอดีจอ</b></li>
+  <li>คลิกตารางเพื่อเน้นความสัมพันธ์ ดับเบิลคลิกเพื่อเปิดข้อมูล คลิกขวาเพื่อออกแบบหรือดู DDL</li>
+  <li>แสดงทุกคอลัมน์ เฉพาะคีย์ หรือเฉพาะชื่อตาราง ค้นหาตาราง และ <b>ส่งออก SVG</b></li>
+</ul>
+
+<!-- ================================================================ -->
+<h2 id="tools">เครื่องมือบำรุงรักษา<a class="anchor" href="#tools">#</a></h2>
+<figure>
+  <div class="window"><img class="zoom" src="img/tools.webp" width="1440" height="900" loading="lazy" alt="หน้าต่างเครื่องมือบำรุงรักษาของ SQLite"></div>
+  <figcaption>คลิกขวาที่ฐานข้อมูลหรือตาราง › เครื่องมือ… หรือปุ่ม “เครื่องมือ” ด้านบน</figcaption>
+</figure>
+<p>เลือกเครื่องมือทางซ้าย เลือกตาราง (เห็นขนาด จำนวนแถว พื้นที่ว่างที่คืนได้ engine/collation) กด <b>ตรวจสอบก่อนรัน…</b> เพื่อดู SQL แล้วรันทีละตารางพร้อมผลของแต่ละตาราง หยุดกลางทางได้</p>
+<div class="tbl"><table>
+  <tr><th style="width:170px">ฐานข้อมูล</th><th>เครื่องมือ</th></tr>
+  <tr><td>MySQL / MariaDB</td><td>CHECK, REPAIR, สร้างตารางใหม่ (FORCE), CHECKSUM, OPTIMIZE, ANALYZE, เปลี่ยน storage engine, เปลี่ยนชุดอักขระ/collation, ROW_FORMAT, รีเซ็ต AUTO_INCREMENT, TRUNCATE, DELETE ทุกแถว, collation ของฐานข้อมูล</td></tr>
+  <tr><td>PostgreSQL</td><td>VACUUM / VACUUM ANALYZE, VACUUM FULL, ANALYZE, REINDEX, เปลี่ยนเจ้าของ, ย้าย tablespace, เปลี่ยน collation ของคอลัมน์ข้อความ, รีเซ็ต sequence, TRUNCATE (RESTART IDENTITY / CASCADE), DELETE ทุกแถว</td></tr>
+  <tr><td>SQLite</td><td>integrity_check, foreign_key_check, REINDEX, ANALYZE, VACUUM, quick_check, PRAGMA optimize, wal_checkpoint, journal mode, auto_vacuum, รีเซ็ต AUTOINCREMENT, ล้างข้อมูล</td></tr>
+  <tr><td>SQL Server</td><td>DBCC CHECKTABLE / CHECKDB, REBUILD / REORGANIZE ดัชนี, UPDATE STATISTICS, DATA_COMPRESSION, รีเซ็ต IDENTITY, TRUNCATE, DELETE, SHRINKDATABASE, sp_updatestats, recovery model, collation</td></tr>
+</table></div>
+<div class="warn"><p>เครื่องมือที่ลบข้อมูล (แสดงเป็นสีแดง) จะเริ่มโดยไม่ติ๊กตารางใดไว้ การเชื่อมต่อแบบใช้งานจริงต้องพิมพ์ชื่อฐานข้อมูลก่อนรันเครื่องมือที่ลบข้อมูลหรือล็อกตาราง ส่วนการเชื่อมต่ออ่านอย่างเดียวใช้ได้เฉพาะเครื่องมือตรวจสอบ</p></div>
+
+<!-- ================================================================ -->
+<h2 id="users">ผู้ใช้และสิทธิ์<a class="anchor" href="#users">#</a></h2>
+<p>คลิกขวาที่การเชื่อมต่อหรือฐานข้อมูล › <b>ผู้ใช้และสิทธิ์…</b></p>
+<ul>
+  <li>เพิ่ม แก้ ลบผู้ใช้ ตั้งหรือสุ่มรหัสผ่าน ล็อกหรือปิดบัญชี และกำหนดสิทธิ์ด้วยการติ๊ก มีปุ่มลัด <b>อ่าน / อ่าน-เขียน / ทั้งหมด / ไม่มี</b> ทุกขอบเขต</li>
+  <li><b>MySQL / MariaDB</b>: สิทธิ์ทั้งเซิร์ฟเวอร์ (<code>*.*</code>) และรายฐานข้อมูล, GRANT OPTION, ACCOUNT LOCK, เปลี่ยนชื่อ/host (สิทธิ์ระดับตารางหรือคอลัมน์แสดงให้ดู แต่ต้องแก้ด้วย SQL)</li>
+  <li><b>PostgreSQL</b>: LOGIN, SUPERUSER, CREATEDB, CREATEROLE ฯลฯ, การเป็นสมาชิกของบทบาท, สิทธิ์รายฐานข้อมูล (CONNECT/CREATE/TEMPORARY) และราย schema ซึ่งให้กับทุกตาราง sequence และตารางที่จะสร้างในอนาคต</li>
+  <li><b>SQL Server</b>: login, server role (sysadmin, dbcreator …) และ database role รายฐานข้อมูล (db_datareader, db_datawriter, db_owner …)</li>
+  <li>ทุกการเปลี่ยนแปลงแสดง SQL ให้ตรวจก่อน รหัสผ่านถูกปิดเป็น •••••• และไม่ถูกเก็บในประวัติ</li>
+</ul>
+
+<!-- ================================================================ -->
+<h2 id="server">จัดการเซิร์ฟเวอร์<a class="anchor" href="#server">#</a></h2>
+<p>คลิกขวาที่การเชื่อมต่อ › <b>จัดการเซิร์ฟเวอร์</b> หรือปุ่ม <b>เซิร์ฟเวอร์</b> ด้านบน (MySQL/MariaDB, PostgreSQL, SQL Server)</p>
+<ul>
+  <li><b>ภาพรวม</b>: รุ่น เวลาทำงาน จำนวนการเชื่อมต่อ คำสั่งต่อวินาที อัตรา cache hit คิวรีช้า ขนาดแต่ละฐานข้อมูล</li>
+  <li><b>การเชื่อมต่อที่ทำงานอยู่</b>: รีเฟรชเองทุก 2–10 วินาที กรองได้ ดูคำสั่งเต็ม หยุดคำสั่ง หรือตัดการเชื่อมต่อ</li>
+  <li><b>ค่าตั้งเซิร์ฟเวอร์</b>: ค้นหาและแก้ค่า (MySQL <code>SET GLOBAL</code>, PostgreSQL <code>ALTER SYSTEM</code> + reload, SQL Server <code>sp_configure</code>) และบอกว่าค่าไหนต้องรีสตาร์ต</li>
+  <li><b>คำสั่งดูแล</b>: FLUSH, reload ค่าตั้ง, CHECKPOINT, ดูขนาด transaction log, ตัด session ที่ค้างในทรานแซกชัน, ปิดเซิร์ฟเวอร์ (ต้องพิมพ์ชื่อการเชื่อมต่อยืนยัน)</li>
+</ul>
+<p class="muted">การเปิดเซิร์ฟเวอร์ที่ปิดไปแล้ว และการแก้ไฟล์ตั้งค่าบนเครื่องเซิร์ฟเวอร์ ทำผ่าน SQL ไม่ได้ ต้องทำที่เครื่องนั้น</p>
+
+<!-- ================================================================ -->
+<h2 id="rename">เปลี่ยนชื่อ<a class="anchor" href="#rename">#</a></h2>
+<p>คลิกขวา › <b>เปลี่ยนชื่อ…</b> ได้ทุกระดับ: การเชื่อมต่อ ฐานข้อมูล schema (PostgreSQL) ตาราง วิว procedure function trigger event sequence</p>
+<ul>
+  <li>PostgreSQL ใช้ <code>ALTER DATABASE … RENAME</code> · SQL Server ใช้ <code>MODIFY NAME</code> (ตัดการเชื่อมต่ออื่นก่อน)</li>
+  <li>MySQL ไม่มีคำสั่งเปลี่ยนชื่อฐานข้อมูล DBX จึงสร้างฐานใหม่ด้วยชุดอักขระเดิม ย้ายตารางด้วย <code>RENAME TABLE</code> สร้างวิว/routine/trigger/event ใหม่ แล้วลบฐานเดิมที่ว่างแล้ว <b>สิทธิ์ผู้ใช้ต้องให้ใหม่</b></li>
+  <li>routine/วิว/trigger ที่เปลี่ยนชื่อตรง ๆ ไม่ได้ จะสร้างใหม่ด้วยชื่อใหม่จากคำสั่งเดิมแล้วลบตัวเก่า</li>
+</ul>
+
+<!-- ================================================================ -->
+<h2 id="tunnel">PHP tunnel<a class="anchor" href="#tunnel">#</a></h2>
+<p>ใช้กับโฮสติ้งที่ไม่เปิดพอร์ตฐานข้อมูลและไม่มี SSH: อัปโหลดไฟล์ PHP ไฟล์เดียว แล้ว DBX จะคุยกับฐานข้อมูลผ่านไฟล์นั้น ทุกคำขอเข้ารหัสและยืนยันตัวตนด้วยกุญแจ คำขอที่ไม่มีกุญแจถูกต้องจะได้หน้า 404 ตามปกติ</p>
+<figure>
+  <div class="window"><img class="zoom" src="img/connection.webp" width="1440" height="900" loading="lazy" alt="หน้าต่างการเชื่อมต่อแบบผ่านเว็บ (PHP)"></div>
+  <figcaption>การเชื่อมต่อแบบ “ผ่านเว็บ (PHP)”</figcaption>
+</figure>
+<ol class="steps">
+  <li>สร้างการเชื่อมต่อใหม่ เลือก <b>ผ่านเว็บ (PHP)</b> กรอกเครื่อง (มักเป็น <code>localhost</code>) พอร์ต ผู้ใช้ และรหัสผ่านฐานข้อมูล <b>ตามที่เว็บเซิร์ฟเวอร์มองเห็น</b> หรือติ๊ก <b>ใช้ค่าเชื่อมต่อฐานข้อมูลของเว็บ</b> เพื่ออ่านจาก <code>settings/database.php</code> (Kotchasan), <code>wp-config.php</code> (WordPress) หรือ <code>.env</code> (Laravel)</li>
+  <li>กด <b>สร้างไฟล์ tunnel.php…</b> แล้วเลือกตัวเลือก (ดูตารางข้างล่าง) จากนั้นกด <b>บันทึกไฟล์…</b> หรือ <b>คัดลอกโค้ด</b></li>
+  <li>อัปโหลดไฟล์ไปไว้ในเว็บผ่าน SFTP หรือ File Manager ของโฮสติ้ง (ชื่อไฟล์ถูกสุ่มให้เดายาก)</li>
+  <li>ใส่ URL ของไฟล์ในช่อง <b>URL ของไฟล์</b> เช่น <code>https://example.com/dbx-3f9a1c.php</code> แล้วกด <b>ทดสอบการเชื่อมต่อ</b> จะเห็นรุ่น PHP ไดรเวอร์ที่มี ปลายทาง IP ที่โฮสต์เห็น และวันหมดอายุ</li>
+  <li>เลิกใช้แล้ว คลิกขวาที่การเชื่อมต่อ › <b>ลบไฟล์ tunnel ออกจากเซิร์ฟเวอร์…</b> ถ้า PHP ลบเองไม่ได้ ให้ลบผ่าน File Manager หรือ SFTP</li>
+</ol>
+<figure>
+  <div class="window"><img class="zoom" src="img/tunnel.webp" width="1440" height="900" loading="lazy" alt="ตัวช่วยสร้างไฟล์ tunnel.php"></div>
+  <figcaption>ตัวช่วยสร้างไฟล์ tunnel.php</figcaption>
+</figure>
+<div class="tbl"><table>
+  <tr><th style="width:210px">ตัวเลือก</th><th>ความหมาย</th></tr>
+  <tr><td><b>ฐานข้อมูล</b></td><td>ใส่ชื่อ = ไฟล์ใช้ได้เฉพาะฐานนั้น · เว้นว่าง = ใช้ได้ทุกฐานที่ผู้ใช้นั้นมีสิทธิ์ ทั้งสองแบบไฟล์ผูกกับเครื่อง พอร์ต และผู้ใช้ฐานข้อมูลเสมอ ผู้ใช้หรือเครื่องอื่นต่อผ่านไฟล์นี้ไม่ได้</td></tr>
+  <tr><td><b>อ่านอย่างเดียว</b></td><td>ค่าเริ่มต้น ไฟล์จะรันได้แค่คำสั่งอ่าน (PHP เป็นฝ่ายบังคับ) เอาออกเมื่อต้องการแก้ข้อมูล</td></tr>
+  <tr><td><b>ใช้ค่าเชื่อมต่อของเว็บ</b></td><td>อ่านค่าจากไฟล์ตั้งค่าของ Kotchasan / WordPress / Laravel บนเซิร์ฟเวอร์</td></tr>
+  <tr><td><b>อ่านกุญแจจาก DBX_TUNNEL_KEY</b></td><td>ไม่ฝังกุญแจในไฟล์ แต่อ่านจาก environment ของ PHP (เช่น ตั้งใน PHP-FPM pool) ปลอดภัยกว่า และเปลี่ยนกุญแจเพื่อปิดไฟล์ได้ทันที กด “คัดลอกกุญแจสำหรับตั้งบนเซิร์ฟเวอร์” เพื่อเอาค่าไปตั้ง</td></tr>
+  <tr><td><b>จำกัด IP</b></td><td>IP หรือช่วง CIDR ที่ยอมให้ใช้ เช่น <code>203.0.113.5, 198.51.100.0/24</code> เว้นว่าง = ทุก IP</td></tr>
+  <tr><td><b>หมดอายุ</b></td><td>1, 7, 30, 90 วัน หรือ <b>ไม่มีวันหมดอายุ</b> หลังหมดอายุไฟล์จะตอบ 404</td></tr>
+</table></div>
+<p>ความต้องการบนโฮสต์: PHP 7.4 ขึ้นไป พร้อม PDO ของฐานข้อมูลที่ใช้ (<code>pdo_mysql</code>, <code>pdo_pgsql</code>, <code>pdo_sqlite</code> หรือ <code>pdo_sqlsrv</code>) และ OpenSSL หรือ sodium ต้องเข้าผ่าน <b>HTTPS</b> เท่านั้น</p>
+
+<h3 id="tunnel-security">ความปลอดภัยของ tunnel</h3>
+<p>คนภายนอกเดากุญแจ 256 บิตไม่ได้ในทางปฏิบัติ และในไฟล์ไม่มีรหัสผ่านฐานข้อมูล (แอปเป็นฝ่ายส่งไป) ความเสี่ยงจริงคือ <b>กุญแจหลุด</b> เช่น เว็บถูกเจาะแล้วอ่านไฟล์บนเซิร์ฟเวอร์ได้ หรือไฟล์ backup ของเว็บรั่ว</p>
+<div class="tbl"><table>
+  <tr><th>การตั้งค่า</th><th style="width:120px">ความเสี่ยง</th></tr>
+  <tr><td>ผู้ใช้ฐานข้อมูลแยก มีสิทธิ์เท่าที่จำเป็น + จำกัด IP + กุญแจจาก DBX_TUNNEL_KEY + อ่านอย่างเดียว</td><td><b style="color:var(--ok)">ต่ำ</b></td></tr>
+  <tr><td>ผู้ใช้ฐานข้อมูลแยก แต่ฝังกุญแจในไฟล์และไม่จำกัด IP</td><td><b style="color:var(--warn)">ปานกลาง</b></td></tr>
+  <tr><td>ใช้ root หรือผู้ใช้เดียวกับเว็บ + เขียนได้ + ไม่จำกัด IP + ไม่มีวันหมดอายุ</td><td><b style="color:var(--danger)">สูง</b></td></tr>
+</table></div>
+<ul>
+  <li><b>สร้างผู้ใช้ฐานข้อมูลสำหรับ DBX โดยเฉพาะ</b> ให้สิทธิ์เฉพาะฐานที่ต้องใช้ และอย่าเก็บรหัสผ่านของผู้ใช้นี้ไว้ในไฟล์ใดบนเซิร์ฟเวอร์ กุญแจที่หลุดไปอย่างเดียวจะใช้ไม่ได้</li>
+  <li><b>จำกัด IP</b> ถ้าเน็ตมี IP คงที่ หรือใช้ผ่าน VPN</li>
+  <li>ใช้ <b>DBX_TUNNEL_KEY</b> เมื่อโฮสต์รองรับ และใช้กุญแจ/ไฟล์คนละชุดต่ออุปกรณ์ ถ้าต้องการเพิกถอนเป็นรายเครื่อง</li>
+  <li>ไฟล์ที่ <b>ไม่มีวันหมดอายุ</b> ใช้ได้จนกว่าจะลบไฟล์หรือเปลี่ยนกุญแจ อย่าลืมลบเมื่อเลิกใช้</li>
+  <li>เปิด <code>DBX_AUDIT_LOG=1</code> บนเซิร์ฟเวอร์เพื่อบันทึกเวลา IP ประเภทงาน และฐานข้อมูลที่ใช้ลง PHP error log</li>
+</ul>
+
+<h3 id="tunnel-server">ตั้งค่าเว็บเซิร์ฟเวอร์</h3>
+<ul>
+  <li>ใช้ PHP รุ่นที่ยังได้รับแพตช์ ถ้า HTTPS จบที่ reverse proxy ให้ส่งค่า HTTPS ให้ PHP และตั้ง real client IP เฉพาะจากพร็อกซีที่เชื่อถือ เพราะ tunnel ใช้ <code>REMOTE_ADDR</code> โดยตรง</li>
+  <li>จำกัดขนาด request body ที่ 16 MiB และตั้ง rate limit ที่เว็บเซิร์ฟเวอร์หรือ CDN</li>
+  <li>tunnel จำกัดข้อมูลต่อคำขอ 8 MiB, 1,000 คำสั่งต่อคำขอ และเวลา 30 วินาที ควรจำกัดสิทธิ์และเพดานที่ฐานข้อมูลด้วย ส่วนไฟล์ SQLite ควรเก็บไว้นอก web root</li>
+  <li>โฮสต์ที่มีหลาย PHP worker หรือหลายเครื่อง ให้ตั้ง <code>DBX_REPLAY_DIR</code> เป็นโฟลเดอร์นอก web root ที่ PHP เขียนได้และใช้ร่วมกัน (ใช้กันการส่งคำขอซ้ำ)</li>
+  <li>เวลาของเซิร์ฟเวอร์ต้องคลาดจากเครื่องคุณไม่เกิน 5 นาที</li>
+</ul>
+<div class="code"><pre><span class="c"># nginx — ในบล็อก http</span>
+limit_req_zone $binary_remote_addr zone=dbx_tunnel:1m rate=10r/s;
+
+<span class="c"># ใน location ของไฟล์ tunnel (ร่วมกับ FastCGI config เดิม)</span>
+client_max_body_size 16m;
+limit_req zone=dbx_tunnel burst=20 nodelay;</pre></div>
+<p class="muted">รายละเอียดการเข้ารหัสและรูปแบบข้อมูลดูได้ที่ <a href="https://github.com/goragodwiriya/dbx/blob/main/docs/PROTOCOL.md">โปรโตคอล tunnel v2</a></p>
+
+<!-- ================================================================ -->
+<h2 id="safety">กันพลาด<a class="anchor" href="#safety">#</a></h2>
+<ul>
+  <li>คำสั่ง <code>DELETE</code> หรือ <code>UPDATE</code> ที่ไม่มี <code>WHERE</code> และคำสั่ง <code>DROP</code> / <code>TRUNCATE</code> ต้องยืนยันก่อนรัน</li>
+  <li>การลบฐานข้อมูลต้องพิมพ์ชื่อให้ตรง</li>
+  <li>การเชื่อมต่อที่ติดป้าย <b>PRODUCTION</b> แสดง SQL ให้ดูก่อนบันทึกเสมอ และปิดประวัติ SQL ตามค่าเริ่มต้น</li>
+  <li>การเชื่อมต่อแบบอ่านอย่างเดียวไม่ยอมรันคำสั่งเขียน</li>
+  <li>SSH ตรวจ host key กับ <code>~/.ssh/known_hosts</code> ถ้าไม่มี จะจำลายนิ้วมือไว้ตั้งแต่ครั้งแรก ถ้าครั้งต่อไปไม่ตรงจะไม่ยอมเชื่อมต่อ</li>
+</ul>
+
+<!-- ================================================================ -->
+<h2 id="storage">ที่เก็บข้อมูล<a class="anchor" href="#storage">#</a></h2>
+<p>ทุกอย่างอยู่ที่ <code>~/.config/dbx</code> (เปลี่ยนได้ด้วยตัวแปร <code>DBX_HOME</code>) DBX ไม่ส่งข้อมูลใดออกไปนอกเครื่อง นอกจากไปยังฐานข้อมูลที่คุณเชื่อมต่อ</p>
+<div class="tbl"><table>
+  <tr><th style="width:190px">ไฟล์</th><th>เก็บอะไร</th></tr>
+  <tr><td><code>connections.json</code></td><td>การเชื่อมต่อ (ไม่มีรหัสผ่าน)</td></tr>
+  <tr><td><code>settings.json</code></td><td>ค่าตั้ง เช่น ธีม</td></tr>
+  <tr><td><code>history.json</code></td><td>ประวัติคำสั่ง 2,000 รายการล่าสุด</td></tr>
+</table></div>
+<p>รหัสผ่าน passphrase และกุญแจ tunnel เก็บใน keyring ของเดสก์ท็อป (GNOME Keyring / KWallet) ชื่อบริการ <code>dbx</code> ถ้าเครื่องไม่มี keyring จะเก็บเป็นไฟล์ <code>secrets.enc</code> ที่เข้ารหัสด้วย <code>master.key</code> ในโฟลเดอร์เดียวกัน ซึ่งปลอดภัยน้อยกว่า เพราะใครอ่านโฟลเดอร์นี้ได้ก็ถอดรหัสได้ ดูได้ว่าใช้แบบไหนอยู่จากปุ่ม ⓘ มุมขวาบน</p>
+
+<!-- ================================================================ -->
+<h2 id="cli">บรรทัดคำสั่ง<a class="anchor" href="#cli">#</a></h2>
+<div class="code"><pre>dbx                          <span class="c"># เปิดหน้าต่างโปรแกรม</span>
+dbx report.sql other.sql     <span class="c"># เปิดไฟล์ในตัวแก้ (ถ้าเปิดอยู่แล้วจะเปิดในหน้าต่างเดิม)</span>
+dbx serve                    <span class="c"># ใช้งานผ่านเบราว์เซอร์แทน (ฟังเฉพาะ 127.0.0.1)</span>
+dbx serve -port 8765 -open=false
+dbx tunnel -driver mysql -user reporter -database shop -days 7 -o tunnel.php
+dbx tunnel -driver mysql -user reporter -no-expiry -o tunnel.php   <span class="c"># ทุกฐาน ไม่มีวันหมดอายุ</span>
+dbx tunnel -site -external-key -o tunnel.php   <span class="c"># ใช้ค่าของเว็บ + DBX_TUNNEL_KEY</span>
+dbx tunnel -help             <span class="c"># ตัวเลือกทั้งหมดของ tunnel</span>
+dbx version</pre></div>
+<p><code>dbx serve</code> พิมพ์ลิงก์ที่มีรหัสของรอบนั้นติดอยู่ (<code>#token=…</code>) อย่าส่งลิงก์นี้ให้ผู้อื่น · คู่มือแบบย่อดูได้ด้วย <code>man dbx</code></p>
+
+<!-- ================================================================ -->
+<h2 id="shortcuts">ปุ่มลัด<a class="anchor" href="#shortcuts">#</a></h2>
+<div class="tbl"><table>
+  <tr><th style="width:240px">ปุ่ม</th><th>ทำอะไร</th></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>T</kbd></td><td>หน้าคิวรีใหม่ของการเชื่อมต่อหรือฐานข้อมูลที่เลือกอยู่</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>รันคำสั่งที่เคอร์เซอร์อยู่ หรือส่วนที่เลือก</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> / <kbd>F5</kbd></td><td>รันทุกคำสั่ง</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>ค้นหาตารางในรายการทางซ้าย (ในหน้าข้อมูล: ไปที่ช่องกรอง · ในตัวแก้: ค้นหาและแทนที่)</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>บันทึกข้อมูล โครงสร้าง หรือไฟล์ SQL</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td>เปิดไฟล์ SQL</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></td><td>บันทึกไฟล์ SQL เป็นไฟล์ใหม่</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td>จัดรูปแบบ SQL (ส่วนที่เลือกหรือทั้งหมด)</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>/</kbd></td><td>ใส่/เอาเครื่องหมายคอมเมนต์</td></tr>
+  <tr><td><kbd>Enter</kbd></td><td>แก้ไขช่องที่เลือกในตาราง (หรือพิมพ์ทับได้เลย)</td></tr>
+  <tr><td><kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>แก้ข้อความยาวในหน้าต่างใหญ่</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>0</kbd></td><td>ตั้งช่องที่เลือกเป็น NULL</td></tr>
+  <tr><td><kbd>Insert</kbd> · <kbd>Ctrl</kbd>+<kbd>Del</kbd></td><td>เพิ่มแถว · ลบแถวที่เลือก</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>ย้อนการแก้ในตาราง</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>W</kbd> · <kbd>Ctrl</kbd>+<kbd>Tab</kbd></td><td>ปิดแท็บ · สลับแท็บ</td></tr>
+</table></div>
+
+<!-- ================================================================ -->
+<h2 id="troubleshoot">แก้ปัญหา<a class="anchor" href="#troubleshoot">#</a></h2>
+<div class="tbl"><table>
+  <tr><th style="width:250px">ข้อความ</th><th>สาเหตุและวิธีแก้</th></tr>
+  <tr><td>connection refused</td><td>เครื่องปลายทางไม่รับการเชื่อมต่อที่พอร์ตนี้ ตรวจว่าฐานข้อมูลทำงานอยู่ และพอร์ตถูกต้อง</td></tr>
+  <tr><td>access denied / authentication failed</td><td>ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง หรือผู้ใช้นี้ไม่ได้รับอนุญาตให้ต่อจากเครื่องนี้ (MySQL ผูกผู้ใช้กับ host)</td></tr>
+  <tr><td>no such host</td><td>หาเครื่องตามชื่อนี้ไม่เจอ ตรวจชื่อเครื่อง</td></tr>
+  <tr><td>timeout</td><td>รอนานเกินไป อาจมีไฟร์วอลล์กั้น หรือเครื่องปลายทางไม่ตอบ</td></tr>
+  <tr><td>unknown database / does not exist</td><td>ไม่มีฐานข้อมูลชื่อนี้ ลองเว้นช่องฐานข้อมูลว่างไว้</td></tr>
+  <tr><td>404 (PHP tunnel)</td><td>URL ผิด ไฟล์ถูกลบ กุญแจไม่ตรงกัน ไฟล์หมดอายุ IP ไม่อยู่ในรายการที่อนุญาต หรือเข้าแบบ http แทน https</td></tr>
+  <tr><td>connection differs from the tunnel target</td><td>เครื่อง พอร์ต ผู้ใช้ หรือฐานข้อมูลในการเชื่อมต่อไม่ตรงกับตอนสร้างไฟล์ แก้ให้ตรง หรือสร้างไฟล์ใหม่</td></tr>
+  <tr><td>server time is …</td><td>นาฬิกาของเซิร์ฟเวอร์กับเครื่องคุณต่างกันเกิน 5 นาที ตั้งเวลาให้ตรง (NTP)</td></tr>
+  <tr><td>x509 / certificate</td><td>ใบรับรอง TLS ไม่ถูกต้อง ระบุไฟล์ CA (.pem) ของเซิร์ฟเวอร์ หรือสำหรับ SQL Server เลือก “เข้ารหัส TLS แต่ไม่ตรวจใบรับรอง”</td></tr>
+  <tr><td>host key</td><td>ลายนิ้วมือ SSH ไม่ตรงกับที่จำไว้ ถ้าเซิร์ฟเวอร์เปลี่ยนคีย์จริง กด “ล้าง” ที่ลายนิ้วมือในหน้าการเชื่อมต่อแล้วลองใหม่</td></tr>
+  <tr><td>unable to authenticate (SSH)</td><td>เซิร์ฟเวอร์ SSH ไม่ยอมรับผู้ใช้/รหัสผ่าน/คีย์นี้ · ถ้าเป็นเรื่อง passphrase ให้ตรวจช่อง “รหัสผ่านของคีย์”</td></tr>
+</table></div>
+<h3>ปัญหาอื่น ๆ</h3>
+<ul>
+  <li><b>ปักไอคอนไว้ที่ panel/dock ไม่ได้</b>: ต้องติดตั้งด้วย .deb หรือ <code>make install</code> และเปิดจากเมนูโปรแกรม ไม่ใช่รันไฟล์ <code>build/dbx</code> ตรง ๆ</li>
+  <li><b>ไม่มีไอคอนบนเดสก์ท็อป</b>: คัดลอก <code>/usr/share/applications/dbx.desktop</code> ไปไว้ที่ <code>~/Desktop</code> แล้วคลิกขวา › Allow Launching (หรือ Trust)</li>
+  <li><b>หน้าต่างว่างหรือกะพริบบนการ์ดจอบางรุ่น</b>: ลองรัน <code>WEBKIT_DISABLE_DMABUF_RENDERER=1 dbx</code> หรือใช้ <code>dbx serve</code> เปิดในเบราว์เซอร์แทน</li>
+  <li>พบปัญหาอื่น แจ้งได้ที่ <a href="https://github.com/goragodwiriya/dbx/issues">GitHub Issues</a> พร้อมรุ่นของ DBX (<code>dbx version</code>) และดิสโทรที่ใช้</li>
+</ul>
+</article>
+</div>
+
+<footer class="site">
+  <div class="wrap">
+    <a class="logo" href="./"><img src="img/icon.svg" alt="">DBX</a>
+    <nav>
+      <a href="./">หน้าแรก</a>
+      <a href="https://github.com/goragodwiriya/dbx">ซอร์สโค้ด</a>
+      <a href="https://github.com/goragodwiriya/dbx/releases">รุ่นทั้งหมด</a>
+      <a href="https://github.com/goragodwiriya/dbx/issues">แจ้งปัญหา</a>
+    </nav>
+    <span>© 2026 Goragod Wiriya · MIT License</span>
+  </div>
+</footer>
+<script src="assets/site.js"></script>
+</body>
+</html>

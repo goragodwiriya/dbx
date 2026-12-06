@@ -1,5 +1,7 @@
 # DBX — จัดการฐานข้อมูลบน Linux
 
+**เว็บไซต์และคู่มือ: https://goragodwiriya.github.io/dbx/**
+
 โปรแกรมจัดการ MySQL / MariaDB, PostgreSQL, SQLite และ Microsoft SQL Server แบบเดียวกับ Navicat
 และใช้เป็นตัวแก้ไฟล์ `.sql` ได้ (คลิกขวาที่ไฟล์ › เปิดด้วย DBX)
 ต่อฐานข้อมูลได้ 3 ทาง:
@@ -213,6 +215,8 @@ internal/db/          ไดรเวอร์และ dialect ของแต�
 internal/store/       การเชื่อมต่อ, รหัสผ่าน, ค่าตั้ง, ประวัติ
 tunnel/tunnel.php     ฝั่ง PHP ของ tunnel (ฝังในโปรแกรม)
 packaging/            สคริปต์สร้าง .deb, man page, changelog, AppStream metainfo
+docs/                 เว็บไซต์และคู่มือ (GitHub Pages)
+scripts/              ร้านค้าตัวอย่างและสคริปต์ถ่ายภาพหน้าจอสำหรับเว็บไซต์
 frontend/src/         หน้าจอ (JavaScript ล้วน + CodeMirror, bundle ด้วย esbuild)
 ```
 
@@ -230,9 +234,15 @@ frontend/src/         หน้าจอ (JavaScript ล้วน + CodeMirror, 
 
 1. แก้เลขรุ่นใน `internal/app/app.go` (`Version`), เพิ่มรายการบนสุดใน `packaging/changelog`, เพิ่ม `<release>` ใน `packaging/io.github.goragodwiriya.dbx.metainfo.xml` และแก้รุ่นในบรรทัด `.TH` ของ `packaging/dbx.1` (`make deb` จะหยุดถ้าเลขรุ่นไม่ตรงกัน)
 2. `make release`: รัน vet, unit test, build แล้วสร้าง `build/dbx_<รุ่น>_amd64.deb` กับ `.sha256` จากนั้นตรวจด้วย lintian ถ้ามี (ต้องมี `dpkg-dev`)
-   - ใส่หน้าเว็บของโปรเจ็คด้วย `make release HOMEPAGE=https://…`
    - ควรรัน `make it …` กับเซิร์ฟเวอร์จริงก่อนออกรุ่น
 3. อัปโหลด `.deb` และ `.sha256` ไปที่หน้า release เช่น GitHub Releases
+4. อัปเดตเว็บไซต์ใน `docs/`: แก้เลขรุ่นใน `docs/index.html` และ `docs/manual.html` (ค้นด้วย `grep -rn 0.1.0 docs`) และถ้าหน้าจอเปลี่ยน ให้รัน `make screenshots` เพื่อถ่ายภาพใหม่จากร้านค้าตัวอย่างใน `scripts/demo.sql` (ต้องมี google-chrome และ sqlite3)
+
+### เว็บไซต์ (GitHub Pages)
+
+เว็บไซต์เป็น HTML ล้วนอยู่ใน `docs/` ไม่มีขั้นตอน build: `index.html` (หน้าแรก), `manual.html` (คู่มือ), `assets/` (CSS/JS), `img/` (ภาพหน้าจอ)
+เปิดใช้ครั้งแรกที่ GitHub › Settings › Pages › Build and deployment › Deploy from a branch › `main` / `/docs`
+ดูในเครื่องได้ด้วยการเปิดไฟล์ `docs/index.html` ในเบราว์เซอร์
 
 แพ็กเกจรวม license ของไลบรารีที่ฝังอยู่ในโปรแกรมไว้ที่ `/usr/share/doc/dbx/THIRD-PARTY-LICENSES` และใส่ dependency ตามที่ `dpkg-shlibdeps` อ่านได้จาก binary
 build บนดิสโทรรุ่นเก่าที่สุดที่ต้องการรองรับ เพราะ binary ต้องการ glibc รุ่นเดียวกับเครื่องที่ build หรือใหม่กว่า

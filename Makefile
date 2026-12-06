@@ -10,7 +10,7 @@ PREFIX  ?= $(HOME)/.local
 GOFLAGS ?= -trimpath -buildmode=pie
 LDFLAGS ?= -s -w
 
-.PHONY: sql-default all frontend build serve watch test it vet install uninstall clean deb release
+.PHONY: sql-default all frontend build serve watch test it vet install uninstall clean deb release screenshots
 
 all: frontend build
 
@@ -55,8 +55,13 @@ install: all
 	-update-desktop-database $(PREFIX)/share/applications 2>/dev/null
 	@echo "ติดตั้งแล้ว: คลิกขวาที่ไฟล์ .sql › เปิดด้วย DBX  (ตั้งเป็นโปรแกรมหลักของ .sql: make sql-default)"
 
+# Website screenshots (docs/img/*.webp) from the demo store; needs google-chrome and sqlite3.
+screenshots: all
+	node scripts/screenshots.mjs docs/img
+
 # Debian/Ubuntu/Mint package: build/dbx_<version>_<arch>.deb (+ .sha256).
-# Needs dpkg-dev. Optional: make deb HOMEPAGE=https://… MAINTAINER="Name <mail>"
+# Needs dpkg-dev. Optional: MAINTAINER="Name <mail>"
+HOMEPAGE ?= https://goragodwiriya.github.io/dbx/
 deb: all
 	HOMEPAGE="$(HOMEPAGE)" MAINTAINER="$(MAINTAINER)" BIN=$(BIN) sh packaging/build-deb.sh
 

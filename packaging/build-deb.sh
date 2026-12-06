@@ -12,7 +12,7 @@ VERSION=$(sed -n 's/^const Version = "\(.*\)"/\1/p' internal/app/app.go)
 ARCH=$(dpkg --print-architecture)
 MAINTAINER=${MAINTAINER:-"$(git config user.name) <$(git config user.email)>"}
 OUT=build/dbx_${VERSION}_${ARCH}.deb
-# make deb HOMEPAGE=https://… once the project has a public page.
+# The Makefile passes the project page; empty leaves the field out.
 HOMEPAGE=${HOMEPAGE:-}
 
 # Every place that names the version must agree before anything is packaged.

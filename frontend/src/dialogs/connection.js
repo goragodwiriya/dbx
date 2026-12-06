@@ -280,7 +280,7 @@ export function connectionDialog(existing) {
     const external = chk('อ่านกุญแจจาก DBX_TUNNEL_KEY บนเซิร์ฟเวอร์', false);
     // Empty = every database the user can open; a name pins the file to that database.
     const dbInput = h('input.inp', { value: f.database || '', placeholder: 'เว้นว่าง = ทุกฐานข้อมูลที่ผู้ใช้นี้มีสิทธิ์', spellcheck: false });
-    const envKey = h('button.btn.line', { type: 'button', on: { click: async () => { await copyText(key); toast('คัดลอกค่าสำหรับ DBX_TUNNEL_KEY แล้ว'); } } }, 'คัดลอกกุญแจสำหรับตั้งบนเซิร์ฟเวอร์');
+    const envKey = h('button.btn.line', { type: 'button', style: { alignSelf: 'flex-start' }, on: { click: async () => { await copyText(key); toast('คัดลอกค่าสำหรับ DBX_TUNNEL_KEY แล้ว'); } } }, 'คัดลอกกุญแจสำหรับตั้งบนเซิร์ฟเวอร์');
     const collect = () => {
       opts.externalKey = external.input.checked;
       opts.writable = !ro.input.checked;
