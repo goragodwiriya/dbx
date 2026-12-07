@@ -1,3 +1,11 @@
+dbx (0.1.1) unstable; urgency=medium
+
+  * Open SQLite database files from the file manager ("Open With DBX"),
+    the command line or a drop on the window: the saved connection to the
+    file is reused, or one named after the file is added.
+
+ -- @MAINTAINER@  Mon, 07 Dec 2026 12:00:00 +0700
+
 dbx (0.1.0) unstable; urgency=medium
 
   * First release: MySQL/MariaDB, PostgreSQL, SQLite and SQL Server,

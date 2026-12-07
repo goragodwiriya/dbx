@@ -16,7 +16,7 @@ import (
 	"dbx/internal/store"
 )
 
-const Version = "0.1.0"
+const Version = "0.1.1"
 
 // Filter is a file-type filter for file dialogs, e.g. {"SQL", "*.sql"}.
 type Filter struct {

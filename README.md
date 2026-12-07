@@ -100,8 +100,8 @@
 ดาวน์โหลด `dbx_<รุ่น>_amd64.deb` แล้วดับเบิลคลิก หรือติดตั้งด้วยคำสั่ง:
 
 ```bash
-sha256sum -c dbx_0.1.0_amd64.deb.sha256      # (ไม่บังคับ) ตรวจว่าไฟล์ไม่เสีย
-sudo apt install ./dbx_0.1.0_amd64.deb      # apt ติดตั้ง GTK และ WebKitGTK ที่ต้องใช้ให้เอง
+sha256sum -c dbx_0.1.1_amd64.deb.sha256      # (ไม่บังคับ) ตรวจว่าไฟล์ไม่เสีย
+sudo apt install ./dbx_0.1.1_amd64.deb      # apt ติดตั้ง GTK และ WebKitGTK ที่ต้องใช้ให้เอง
 ```
 
 ใช้ได้กับ Ubuntu 24.04 ขึ้นไป, Linux Mint 22 ขึ้นไป และ Debian 13 ขึ้นไป (ต้องมี glibc 2.34+ และ WebKitGTK 4.1)
@@ -239,7 +239,7 @@ frontend/src/         หน้าจอ (JavaScript ล้วน + CodeMirror, 
 2. `make release`: รัน vet, unit test, build แล้วสร้าง `build/dbx_<รุ่น>_amd64.deb` กับ `.sha256` จากนั้นตรวจด้วย lintian ถ้ามี (ต้องมี `dpkg-dev`)
    - ควรรัน `make it …` กับเซิร์ฟเวอร์จริงก่อนออกรุ่น
 3. อัปโหลด `.deb` และ `.sha256` ไปที่หน้า release เช่น GitHub Releases
-4. อัปเดตเว็บไซต์ใน `docs/`: แก้เลขรุ่นใน `docs/index.html` และ `docs/manual.html` (ค้นด้วย `grep -rn 0.1.0 docs`) และถ้าหน้าจอเปลี่ยน ให้รัน `make screenshots` เพื่อถ่ายภาพใหม่จากร้านค้าตัวอย่างใน `scripts/demo.sql` (ต้องมี google-chrome และ sqlite3)
+4. อัปเดตเว็บไซต์ใน `docs/`: แก้เลขรุ่นใน `docs/index.html` และ `docs/manual.html` (ค้นด้วย `grep -rn 0.1.1 docs`) และถ้าหน้าจอเปลี่ยน ให้รัน `make screenshots` เพื่อถ่ายภาพใหม่จากร้านค้าตัวอย่างใน `scripts/demo.sql` (ต้องมี google-chrome และ sqlite3)
 
 ### เว็บไซต์ (GitHub Pages)
 
