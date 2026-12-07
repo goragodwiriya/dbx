@@ -3,7 +3,7 @@
 dbx \- database manager for MySQL/MariaDB, PostgreSQL, SQLite and SQL Server
 .SH SYNOPSIS
 .B dbx
-.RI [ file.sql ...]
+.RI [ file.sql " | " database.sqlite " ...]"
 .br
 .B dbx serve
 .RB [ \-port
@@ -17,8 +17,10 @@ dbx \- database manager for MySQL/MariaDB, PostgreSQL, SQLite and SQL Server
 .B dbx version
 .SH DESCRIPTION
 .B dbx
-opens the DBX desktop window. Files given on the command line open in the
-SQL editor; when DBX is already running they open in the existing window.
+opens the DBX desktop window. SQL files given on the command line open in the
+SQL editor; SQLite database files open as a connection in the tree (a saved
+connection to the same file is reused, otherwise one is added, named after the
+file). When DBX is already running they open in the existing window.
 .PP
 Connections can be direct, over SSH, or through a single encrypted PHP file
 (tunnel.php) uploaded to a web host.

@@ -2,22 +2,30 @@ package app
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+
+	"dbx/internal/db"
 )
 
 // The SQL editor side of the app: files handed over by the desktop (command
 // line, "Open With" in a file manager, a second launch, a drop on the
 // window), recent files, and the guard against closing with unsaved tabs.
 
-// OpenedFile is a SQL file on its way into an editor tab.
+// OpenedFile is a file handed to the window: a SQL file on its way into an
+// editor tab, or a SQLite database (Conn set) to open in the tree.
 type OpenedFile struct {
 	Path  string `json:"path"`
 	Name  string `json:"name"`
 	Text  string `json:"text"`
 	Error string `json:"error,omitempty"`
+	Conn  string `json:"conn,omitempty"`  // SQLite database: the connection to open
+	Added bool   `json:"added,omitempty"` // that connection was made just now
 }
 
 // SetNotify sets how the app pokes the window (desktop: a Wails event).
@@ -68,7 +76,10 @@ func QueueFiles(a *App, paths []string, wd string) bool {
 	a.pending = append(a.pending, add...)
 	a.mu.Unlock()
 	for _, p := range add {
-		a.remember(p)
+		// A database file is opened, never written as text by the editor.
+		if !isSQLiteFile(p) {
+			a.remember(p)
+		}
 	}
 	a.poke("dbx:files")
 	return true
@@ -82,9 +93,91 @@ func (a *App) TakeFiles() []OpenedFile {
 	a.mu.Unlock()
 	out := make([]OpenedFile, 0, len(list))
 	for _, p := range list {
-		out = append(out, a.readSQLFile(p))
+		if isSQLiteFile(p) {
+			out = append(out, a.openSQLiteFile(p))
+		} else {
+			out = append(out, a.readSQLFile(p))
+		}
 	}
 	return out
+}
+
+// sqliteExts are names taken as a SQLite database while the file is still
+// empty, so there is no header to tell.
+var sqliteExts = map[string]bool{".sqlite": true, ".sqlite3": true, ".db": true, ".db3": true, ".s3db": true, ".sl3": true}
+
+// isSQLiteFile tells a SQLite database from a SQL text file by its header.
+func isSQLiteFile(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 16)
+	n, _ := io.ReadFull(f, head)
+	if n == 0 {
+		st, err := f.Stat()
+		return err == nil && st.Mode().IsRegular() && st.Size() == 0 && sqliteExts[strings.ToLower(filepath.Ext(p))]
+	}
+	return n == len(head) && string(head) == "SQLite format 3\x00"
+}
+
+var sqliteConnMu sync.Mutex
+
+// openSQLiteFile finds the saved connection to this SQLite file, or saves a
+// new one named after it, so the database opens in the tree like any other.
+func (a *App) openSQLiteFile(p string) OpenedFile {
+	f := OpenedFile{Path: p, Name: filepath.Base(p)}
+	sqliteConnMu.Lock()
+	defer sqliteConnMu.Unlock()
+	st, err := os.Stat(p)
+	if err != nil {
+		f.Error = "เปิดไฟล์ไม่ได้: " + err.Error()
+		return f
+	}
+	list := a.store.List()
+	for _, c := range list {
+		if c.Driver != db.SQLite || c.Via != db.ViaDirect {
+			continue
+		}
+		if o, err := os.Stat(c.Path); err == nil && os.SameFile(o, st) {
+			f.Conn = c.ID
+			return f
+		}
+	}
+	c := db.ConnConfig{Name: sqliteConnName(p, list), Driver: db.SQLite, Via: db.ViaDirect, Path: p}
+	if err := validateConn(&c); err != nil {
+		f.Error = err.Error()
+		return f
+	}
+	saved, err := a.store.Save(c, nil)
+	if err != nil {
+		f.Error = "บันทึกการเชื่อมต่อไม่ได้: " + err.Error()
+		return f
+	}
+	f.Conn, f.Added = saved.ID, true
+	return f
+}
+
+// sqliteConnName names a connection after its file, adding the folder when
+// the name is taken (many projects call theirs database.sqlite).
+func sqliteConnName(p string, list []db.ConnConfig) string {
+	taken := map[string]bool{}
+	for _, c := range list {
+		taken[c.Name] = true
+	}
+	name := filepath.Base(p)
+	if !taken[name] {
+		return name
+	}
+	if dir := filepath.Base(filepath.Dir(p)); dir != "/" && dir != "." {
+		name += " — " + dir
+	}
+	base := name
+	for i := 2; taken[name]; i++ {
+		name = fmt.Sprintf("%s (%d)", base, i)
+	}
+	return name
 }
 
 func (a *App) readSQLFile(p string) OpenedFile {

@@ -59,3 +59,48 @@ func TestQueueFiles(t *testing.T) {
 		t.Fatal("Quit did not close")
 	}
 }
+
+func TestQueueSQLiteFile(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "cfg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := New(st, nil, "test")
+	head := append([]byte("SQLite format 3\x00"), make([]byte, 84)...)
+	for _, d := range []string{"one", "two"} {
+		os.MkdirAll(filepath.Join(dir, d), 0o755)
+		os.WriteFile(filepath.Join(dir, d, "database.sqlite"), head, 0o644)
+	}
+	os.WriteFile(filepath.Join(dir, "empty.db"), nil, 0o644)
+	os.WriteFile(filepath.Join(dir, "empty.sql"), nil, 0o644)
+
+	QueueFiles(a, []string{"one/database.sqlite", "empty.db", "empty.sql"}, dir)
+	files := a.TakeFiles()
+	if len(files) != 3 || files[0].Conn == "" || !files[0].Added || files[1].Conn == "" || files[2].Conn != "" || files[2].Error != "" {
+		t.Fatalf("files %+v", files)
+	}
+	c, _, ok := st.Get(files[0].Conn)
+	if !ok || c.Name != "database.sqlite" || c.Path != filepath.Join(dir, "one", "database.sqlite") || c.Driver != "sqlite" || c.Via != "direct" {
+		t.Fatalf("conn %+v", c)
+	}
+	// the same file again (another spelling of the path) reuses the connection
+	QueueFiles(a, []string{filepath.Join(dir, "one", "..", "one", "database.sqlite"), "two/database.sqlite"}, dir)
+	again := a.TakeFiles()
+	if again[0].Conn != files[0].Conn || again[0].Added || again[1].Conn == files[0].Conn {
+		t.Fatalf("again %+v", again)
+	}
+	if c, _, _ := st.Get(again[1].Conn); c.Name != "database.sqlite — two" {
+		t.Fatalf("second name %q", c.Name)
+	}
+	if n := len(st.List()); n != 3 {
+		t.Fatalf("%d connections", n)
+	}
+	// a database file is never written as text, and is not a recent SQL file
+	if err := a.SaveSQLFile(files[0].Path, "x"); err == nil {
+		t.Fatal("wrote SQL text over a database")
+	}
+	if r := a.RecentFiles(); len(r) != 1 || r[0] != files[2].Path {
+		t.Fatalf("recent %v", r)
+	}
+}

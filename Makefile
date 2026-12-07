@@ -53,7 +53,7 @@ install: all
 	sed 's|^Exec=dbx|Exec=$(PREFIX)/bin/dbx|' assets/dbx.desktop > $(PREFIX)/share/applications/dbx.desktop
 	chmod 644 $(PREFIX)/share/applications/dbx.desktop
 	-update-desktop-database $(PREFIX)/share/applications 2>/dev/null
-	@echo "ติดตั้งแล้ว: คลิกขวาที่ไฟล์ .sql › เปิดด้วย DBX  (ตั้งเป็นโปรแกรมหลักของ .sql: make sql-default)"
+	@echo "ติดตั้งแล้ว: คลิกขวาที่ไฟล์ .sql หรือไฟล์ SQLite › เปิดด้วย DBX  (ตั้งเป็นโปรแกรมหลักของ .sql: make sql-default)"
 
 # Website screenshots (docs/img/*.webp) from the demo store; needs google-chrome and sqlite3.
 screenshots: all

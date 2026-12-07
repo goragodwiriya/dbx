@@ -1,7 +1,9 @@
 // DBX — a database manager for MySQL/MariaDB, PostgreSQL and SQLite that can
 // reach a server directly, over SSH, or through a single PHP file on a web host.
 //
-//	dbx [file.sql …]    open the desktop window (and the files in the editor)
+//	dbx [file.sql | db.sqlite …]
+//	                    open the desktop window (SQL files in the editor,
+//	                    SQLite files as a connection in the tree)
 //	dbx serve [-port N] [-open=false]
 //	                    run in the browser instead (loopback only)
 //	dbx tunnel [-key K] write tunnel.php to stdout
@@ -97,6 +99,7 @@ func usage() {
 
   dbx                    เปิดหน้าต่างโปรแกรม
   dbx ไฟล์.sql …         เปิดไฟล์ SQL ในตัวแก้ (ถ้าโปรแกรมเปิดอยู่แล้ว จะเปิดในหน้าต่างเดิม)
+  dbx ไฟล์.sqlite …      เปิดไฟล์ SQLite เป็นการเชื่อมต่อในรายการทางซ้าย
   dbx serve [ไฟล์.sql …]  ใช้งานผ่านเบราว์เซอร์แทน (ฟังเฉพาะ 127.0.0.1)
       -port N            พอร์ต (ค่าเริ่มต้น 0 = สุ่ม)
       -open=false        ไม่ต้องเปิดเบราว์เซอร์ให้

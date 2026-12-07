@@ -149,6 +149,12 @@ export async function expandConn(id) {
   render();
 }
 
+/** reveal(id) selects a connection's row and scrolls it into view. */
+export function reveal(id) {
+  render();
+  select(k('c', id));
+}
+
 export function expandDB(id, db) {
   const dk = k('d', id, db);
   if (!opened.has(dk)) {

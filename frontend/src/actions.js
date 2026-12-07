@@ -163,6 +163,7 @@ export async function newQuery(o = {}) {
 export async function openSqlFile(f, intoTab) {
   if (!f) return;
   if (f.error) return toast(f.error, 'err');
+  if (f.conn) return openDatabaseFile(f);
   const same = allTabs().find((t) => t.path === f.path);
   if (same) return showTab(same);
   const t = intoTab || activeTab();
@@ -172,6 +173,16 @@ export async function openSqlFile(f, intoTab) {
   }
   const ctx = workingContext();
   return newQuery({ conn: ctx.conn || '', db: ctx.db, sql: f.text, path: f.path, title: f.name, explicit: true });
+}
+
+// A SQLite file handed over ("Open With DBX", a drop, the command line) opens
+// as its connection in the tree; the app has found or saved that connection.
+async function openDatabaseFile(f) {
+  if (f.added || !conn(f.conn)) await loadConnections();
+  if (!conn(f.conn)) return;
+  if (f.added) toast(`เพิ่มการเชื่อมต่อ “${conn(f.conn).name}” ให้ไฟล์นี้แล้ว`);
+  await tree.expandConn(f.conn);
+  tree.reveal(f.conn);
 }
 
 export async function openSqlFiles(list) {
