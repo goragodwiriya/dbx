@@ -4,6 +4,7 @@ import { icon } from '../icons.js';
 import { call, copyText } from '../api.js';
 import { toast, fail, confirmBox, promptBox, modal, reviewPlan, select, chk, seg } from '../ui.js';
 import { conn, live, connect, systemDatabases } from '../state.js';
+import * as tree from '../tree.js';
 
 const SUBS = [['overview', 'ภาพรวม'], ['processes', 'การเชื่อมต่อที่ทำงานอยู่'], ['settings', 'ค่าตั้งเซิร์ฟเวอร์'], ['users', 'ผู้ใช้และสิทธิ์']];
 
@@ -344,6 +345,13 @@ export function serverView(tab, o) {
       } else if ((d.roles || []).length) {
         form.append(h('label', 'บทบาท'), h('span', d.roles.join(', ')));
       }
+      // a database made in the same plan, the account getting everything on it
+      let dbTouched = false;
+      const newDB = h('input.inp', { value: isNew ? '' : d.user.name, placeholder: 'ชื่อฐานข้อมูล', spellcheck: false, disabled: true, style: { width: '200px' } });
+      newDB.oninput = () => { dbTouched = true; };
+      const mkDB = chk(isNew ? 'สร้างฐานข้อมูลให้ผู้ใช้นี้ด้วย' : 'สร้างฐานข้อมูลใหม่ให้ผู้ใช้นี้', false, (v) => { newDB.disabled = !v; if (v) newDB.focus(); },
+        c.driver === 'postgres' ? 'ผู้ใช้เป็นเจ้าของ (OWNER) ฐานข้อมูลใหม่' : c.driver === 'mssql' ? 'ผู้ใช้เป็น db_owner ของฐานข้อมูลใหม่' : 'ให้สิทธิ์ทั้งหมด (ALL PRIVILEGES) บนฐานข้อมูลใหม่');
+      form.append(h('label', 'ฐานข้อมูล'), h('div.row', { style: { gap: '8px', flexWrap: 'wrap' } }, mkDB, newDB));
       // privileges
       const state = new Map(); // scope id -> Set of ticked privileges
       for (const s of d.scopes || []) state.set(s.id, new Set(s.granted || []));
@@ -355,6 +363,26 @@ export function serverView(tab, o) {
       const og = chk('เฉพาะที่มีสิทธิ์', onlyGranted, (v) => { onlyGranted = v; paintScopes(); });
       const future = chk('ให้สิทธิ์กับตารางที่จะสร้างในอนาคตด้วย', true);
       const presets = presetsFor(c.driver);
+      // MySQL: privileges on every database whose name matches a pattern (user_%)
+      const pat = d.dbPrivs ? h('input.inp', { placeholder: 'รูปแบบ เช่น user_%', spellcheck: false, style: { width: '150px' }, title: 'ให้สิทธิ์กับทุกฐานข้อมูลที่ชื่อตรงรูปแบบ: % = อักขระใดก็ได้, _ หมายถึงขีดล่างตรงตัว' }) : null;
+      const addPat = () => {
+        const v = pat.value.trim() || (name.value.trim() ? name.value.trim() + '_%' : '');
+        if (!v) return pat.focus();
+        const id = 'db:' + v;
+        if (!state.has(id)) {
+          d.scopes.splice(d.scopes[0] && d.scopes[0].id === '*' ? 1 : 0, 0, { id, label: v, privs: d.dbPrivs, granted: [], help: 'ทุกฐานข้อมูลที่ชื่อตรงกับรูปแบบนี้ (% = อักขระใดก็ได้) รวมถึงที่จะสร้างภายหลัง' });
+          state.set(id, new Set(d.dbPrivs.filter((x) => x !== 'GRANT OPTION')));
+        }
+        pat.value = '';
+        sq.value = sfilter = '';
+        paintScopes();
+      };
+      if (pat) pat.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addPat(); } };
+      const patBox = pat ? h('span.row', { style: { gap: '4px' } }, pat, h('button.btn.sm', { type: 'button', title: 'เพิ่มสิทธิ์ตามรูปแบบชื่อฐานข้อมูล (เว้นว่าง = ชื่อผู้ใช้_%)', on: { click: addPat } }, icon('plus'), 'รูปแบบ')) : null;
+      name.addEventListener('input', () => {
+        if (!dbTouched) newDB.value = name.value.trim();
+        if (pat) pat.placeholder = 'รูปแบบ เช่น ' + (name.value.trim() || 'user') + '_%';
+      });
       function paintScopes() {
         clear(scopesEl);
         for (const s of d.scopes || []) {
@@ -380,7 +408,8 @@ export function serverView(tab, o) {
       paintScopes();
       const save = h('button.btn.primary', { type: 'button', disabled: !!c.readOnly }, icon('save'), isNew ? 'สร้างผู้ใช้' : 'บันทึก');
       save.onclick = async () => {
-        const change = { key: d.user.key || '', name: name.value.trim(), host: d.hasHost ? host.value.trim() : '', password: pw.value, options: {}, grant: {}, revoke: {}, addRoles: [], dropRoles: [], future: future.input.checked };
+        const change = { key: d.user.key || '', name: name.value.trim(), host: d.hasHost ? host.value.trim() : '', password: pw.value, options: {}, grant: {}, revoke: {}, addRoles: [], dropRoles: [], future: future.input.checked, createDB: mkDB.input.checked ? newDB.value.trim() : '' };
+        if (mkDB.input.checked && !change.createDB) return toast('ใส่ชื่อฐานข้อมูลที่จะสร้าง');
         for (const op of d.options || []) if (op.id in opts && (isNew || opts[op.id] !== op.on)) change.options[op.id] = opts[op.id];
         for (const s of d.scopes || []) {
           const before = new Set(s.granted || []), now = state.get(s.id);
@@ -394,6 +423,7 @@ export function serverView(tab, o) {
           const plan = await call('PlanUser', o.conn, db, change);
           if (await reviewPlan({ conn: o.conn, db, plan, title: isNew ? 'สร้างผู้ใช้ ' + change.name : 'แก้ผู้ใช้ ' + change.name, okText: isNew ? 'สร้าง' : 'บันทึก' })) {
             toast('บันทึกแล้ว', 'ok');
+            if (change.createDB) tree.refreshConn(o.conn);
             const fresh = await call('Users', o.conn, db);
             list.splice(0, list.length, ...fresh);
             const key = fresh.find((u) => u.name === change.name && (!d.hasHost || u.host === (change.host || '%')));
@@ -423,7 +453,7 @@ export function serverView(tab, o) {
         h('div.row', h('h3', { style: { margin: '0' } }, isNew ? 'ผู้ใช้ใหม่' : d.user.name + (d.user.host ? '@' + d.user.host : '')), h('span.grow'), drop, save),
         d.user.system ? h('div.box.warn', { style: { fontSize: '12px' } }, 'บัญชีของระบบ — แก้ไขแล้วอาจทำให้เซิร์ฟเวอร์ทำงานผิดปกติ') : null,
         form,
-        h('div.row', { style: { margin: '10px 0 4px', gap: '8px', flexWrap: 'wrap' } }, h('b', c.driver === 'mssql' ? 'บทบาทในแต่ละฐานข้อมูล' : 'สิทธิ์'), h('span.grow'), c.driver === 'postgres' ? future : null, sq, og),
+        h('div.row', { style: { margin: '10px 0 4px', gap: '8px', flexWrap: 'wrap' } }, h('b', c.driver === 'mssql' ? 'บทบาทในแต่ละฐานข้อมูล' : 'สิทธิ์'), h('span.grow'), c.driver === 'postgres' ? future : null, patBox, sq, og),
         scopesEl,
         (d.extra || []).length ? h('details', h('summary', `สิทธิ์อื่นที่แก้ที่นี่ไม่ได้ (${d.extra.length}) — ระดับตารางหรือคอลัมน์`), h('pre.sql', d.extra.join(';\n') + ';')) : null,
         ...(d.notes || []).map((n) => h('div.muted', { style: { fontSize: '12px' } }, n))].filter(Boolean));

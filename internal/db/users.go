@@ -51,7 +51,10 @@ type UserDetail struct {
 	Scopes   []PrivScope  `json:"scopes"`
 	Extra    []string     `json:"extra,omitempty"` // grants shown but not edited here (tables, columns …)
 	HasHost  bool         `json:"hasHost"`
-	Notes    []string     `json:"notes,omitempty"`
+	// DBPrivs, when set, lets the window add a scope by database name
+	// pattern (MySQL: user\_% matches every database starting with user_).
+	DBPrivs []string `json:"dbPrivs,omitempty"`
+	Notes   []string `json:"notes,omitempty"`
 }
 
 type UserChange struct {
@@ -65,6 +68,9 @@ type UserChange struct {
 	AddRoles  []string            `json:"addRoles"`
 	DropRoles []string            `json:"dropRoles"`
 	Future    bool                `json:"future"` // PostgreSQL: also tables created later
+	// CreateDB names a database to create in the same plan, the account
+	// getting every privilege on it (owner on PostgreSQL, db_owner on SQL Server).
+	CreateDB string `json:"createDB"`
 }
 
 type UserAdmin interface {
@@ -154,7 +160,7 @@ func mysqlTarget(t string) (string, bool) {
 }
 
 func (m *mysqlDialect) UserDetail(ctx context.Context, ex Executor, _ string, key string) (*UserDetail, error) {
-	d := &UserDetail{HasHost: true, User: DBUser{Host: "%", Login: true}}
+	d := &UserDetail{HasHost: true, User: DBUser{Host: "%", Login: true}, DBPrivs: mysqlDBPrivs}
 	all, err := m.Databases(ctx, ex)
 	if err != nil {
 		return nil, err
@@ -230,7 +236,11 @@ func (m *mysqlDialect) UserDetail(ctx context.Context, ex Executor, _ string, ke
 	d.Scopes = append(d.Scopes, PrivScope{ID: "*", Label: "ทั้งเซิร์ฟเวอร์ (*.*)", Privs: mysqlGlobalPrivs, Granted: granted["*"], Help: "สิทธิ์ที่นี่ใช้กับทุกฐานข้อมูล"})
 	sort.Strings(dbs)
 	for _, db := range dbs {
-		d.Scopes = append(d.Scopes, PrivScope{ID: "db:" + db, Label: db, Privs: mysqlDBPrivs, Granted: granted[db]})
+		s := PrivScope{ID: "db:" + db, Label: db, Privs: mysqlDBPrivs, Granted: granted[db]}
+		if strings.Contains(db, "%") {
+			s.Help = "ทุกฐานข้อมูลที่ชื่อตรงกับรูปแบบนี้ (% = อักขระใดก็ได้)"
+		}
+		d.Scopes = append(d.Scopes, s)
 	}
 	return d, nil
 }
@@ -278,7 +288,14 @@ func (m *mysqlDialect) UserPlan(_ context.Context, _ Executor, _ string, c UserC
 		if !ok || db == "" {
 			return "", nil, fmt.Errorf("ขอบเขต %q ไม่ถูกต้อง", scope)
 		}
-		return m.Quote(strings.ReplaceAll(db, "_", `\_`)) + ".*", mysqlDBPrivs, nil
+		return mysqlDBTarget(m, db), mysqlDBPrivs, nil
+	}
+	if db := strings.TrimSpace(c.CreateDB); db != "" {
+		if strings.ContainsAny(db, "%`") {
+			return Plan{}, fmt.Errorf("ชื่อฐานข้อมูล %q ใช้ไม่ได้", db)
+		}
+		st = append(st, m.CreateDatabase(db, "utf8mb4", "").Body...)
+		st = append(st, "GRANT ALL PRIVILEGES ON "+mysqlDBTarget(m, db)+" TO "+acct)
 	}
 	for _, scope := range scopeKeys(c.Revoke) {
 		on, known, err := target(scope)
@@ -332,6 +349,15 @@ func (m *mysqlDialect) UserPlan(_ context.Context, _ Executor, _ string, c UserC
 		return Plan{}, errors.New("ไม่มีอะไรเปลี่ยน")
 	}
 	return Plan{Body: st, Secret: secret}, nil
+}
+
+// mysqlDBTarget writes `db`.* for GRANT. In a database name there _ and %
+// are wildcards: _ is escaped so it means itself, % stays a wildcard so
+// user_% covers every database starting with user_. An already escaped \_
+// is left as it is.
+func mysqlDBTarget(m *mysqlDialect, db string) string {
+	db = strings.ReplaceAll(strings.ReplaceAll(db, `\_`, "_"), "_", `\_`)
+	return m.Quote(db) + ".*"
 }
 
 func (m *mysqlDialect) DropUserPlan(_ context.Context, _ Executor, _ string, key string) (Plan, error) {
@@ -537,10 +563,16 @@ func (p *pgDialect) UserPlan(_ context.Context, _ Executor, _ string, c UserChan
 			return Plan{}, err
 		}
 	}
-	if len(st) == 0 {
+	if len(st) == 0 && strings.TrimSpace(c.CreateDB) == "" {
 		return Plan{}, errors.New("ไม่มีอะไรเปลี่ยน")
 	}
 	pl := Plan{Body: st, Tx: true, Secret: secret}
+	if db := strings.TrimSpace(c.CreateDB); db != "" {
+		// CREATE DATABASE cannot run inside a transaction block, so this
+		// plan runs statement by statement and stops at the first error.
+		pl.Body = append(pl.Body, "CREATE DATABASE "+p.Quote(db)+" OWNER "+role)
+		pl.Tx = false
+	}
 	if c.Key != "" && c.Key != name {
 		pl.Note = "PostgreSQL ล้างรหัสผ่านแบบ MD5 เมื่อเปลี่ยนชื่อ ควรตั้งรหัสผ่านใหม่ด้วย"
 	}
@@ -756,6 +788,10 @@ func (m *mssqlDialect) UserPlan(ctx context.Context, ex Executor, _ string, c Us
 				st = append(st, m.msInDB(db, "ALTER ROLE "+m.Quote(strings.ToLower(r))+" ADD MEMBER "+login))
 			}
 		}
+	}
+	if db := strings.TrimSpace(c.CreateDB); db != "" {
+		st = append(st, m.CreateDatabase(db, "", "").Body...)
+		st = append(st, m.msInDB(db, "CREATE USER "+login+" FOR LOGIN "+login), m.msInDB(db, "ALTER ROLE [db_owner] ADD MEMBER "+login))
 	}
 	if len(st) == 0 {
 		return Plan{}, errors.New("ไม่มีอะไรเปลี่ยน")
