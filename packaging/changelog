@@ -1,3 +1,12 @@
+dbx (0.1.2) unstable; urgency=medium
+
+  * Users: create a database together with the account (all privileges on
+    MySQL, OWNER on PostgreSQL, db_owner on SQL Server).
+  * MySQL/MariaDB: grant privileges on a database name pattern such as
+    user_% (every database whose name starts with user_).
+
+ -- @MAINTAINER@  Sun, 13 Dec 2026 12:00:00 +0700
+
 dbx (0.1.1) unstable; urgency=medium
 
   * Open SQLite database files from the file manager ("Open With DBX"),
